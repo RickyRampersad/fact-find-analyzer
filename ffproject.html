@@ -4859,6 +4859,27 @@ async function draftOpen(id) {
   return true;
 }
 
+/* ffproject?draft=<id>: the "Review & sign" link the FactFind AI Agent sends on
+   WhatsApp (4 December 2026). Opens that one draft of the signed-in advisor's;
+   the server's draft_open refuses anyone else's. Does nothing without draft=. */
+window.addEventListener('load', function () {
+  let id = '';
+  try { id = new URL(location.href).searchParams.get('draft') || ''; } catch (e) { return; }
+  if (!/^[0-9a-f-]{20,40}$/i.test(id)) return;
+  try { const u = new URL(location.href); u.searchParams.delete('draft'); history.replaceState(null, '', u.toString()); } catch (e) {}
+  // Even when it is the draft already on screen, open it again: WhatsApp may have added to it since.
+  if (!draftsAvailable()) {
+    alert('Sign in first, then open this link again.\n\nThe fact find you started on WhatsApp is also under Drafts once you are signed in.');
+    return;
+  }
+  setTimeout(async function () {
+    const other = draftWorthSaving() && id !== DRAFT_ID;
+    if (other && !confirm('Open the fact find from WhatsApp?\n\nWhat is on screen now is saved to your drafts first.')) return;
+    if (other) { try { await draftPush(false); } catch (e) {} }
+    draftOpen(id);
+  }, 600);
+});
+
 /**
  * The drafts panel — what an advisor sees when they come back.
  *
