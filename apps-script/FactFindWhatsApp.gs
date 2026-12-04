@@ -33,7 +33,8 @@
  *
  * INSTALL (RR Branch FF System, the FactFind360 project)
  *   1. Script properties:
- *        RESPONDIO_TOKEN   respond.io > Settings > Integrations > Developer API > the access token.
+ *        HELP868_RIO_TOKEN the respond.io access token the branch already has (Settings > Integrations >
+ *                          Developer API, the eye icon). RESPONDIO_TOKEN works too.
  *        FFW_SECRET        any long random text; it goes in the webhook address (ffwSecret() makes one).
  *        FFW_PILOT         agent numbers allowed in, comma separated. Unset = A14158,A09311 (Rajiv, Randolph).
  *        FFW_PHONES        until the Access tab has a WhatsApp column: A14158=+1868…,A09311=+1868…
@@ -475,8 +476,11 @@ function ffwTranscribe_(url, mime) {
 
 /* ── sending on WhatsApp through respond.io ──────────────────────────────── */
 
+/** The respond.io access token: the branch's existing HELP868_RIO_TOKEN, or RESPONDIO_TOKEN. */
+function ffwRioToken_() { return ffwProp_('RESPONDIO_TOKEN') || ffwProp_('HELP868_RIO_TOKEN'); }
+
 function ffwSend_(to, text, buttons) {
-  var token = ffwProp_('RESPONDIO_TOKEN');
+  var token = ffwRioToken_();
   if (!token || !to || !to.contactId) { Logger.log('ffw: no respond.io token, reply not sent: %s', ffwStr_(text, 200)); return false; }
   text = ffwStr_(text, 4000);
   var msg = { type: 'text', text: text };
@@ -505,7 +509,7 @@ function ffwCheck() {
   var out = [], p = ffwProps_();
   out.push('Version ' + FFW.VERSION + '. This file is the doPost in use: ' + (String(doPost).indexOf('ffwWebhook_') > -1));
   out.push('Claude key: ' + (!!ffwProp_('ANTHROPIC_API_KEY')) + ' · AiPartner loaded: ' + (typeof AIP_SYSTEM !== 'undefined'));
-  out.push('respond.io token: ' + (!!ffwProp_('RESPONDIO_TOKEN')));
+  out.push('respond.io token: ' + (ffwRioToken_() ? 'set (' + (ffwProp_('RESPONDIO_TOKEN') ? 'RESPONDIO_TOKEN' : 'HELP868_RIO_TOKEN') + ')' : 'MISSING: add HELP868_RIO_TOKEN'));
   out.push('Voice notes (Azure speech): ' + !!(ffwProp_('AZURE_SPEECH_KEY') && ffwProp_('AZURE_SPEECH_REGION')));
   if (ffwProp_('FFW_SECRET').length < 24) ffwSecret();
   var pilot = (ffwProp_('FFW_PILOT') || FFW.PILOT_DEFAULT).split(',').map(ffwKey_), people = ffwAccess_();
