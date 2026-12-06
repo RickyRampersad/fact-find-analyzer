@@ -78,6 +78,7 @@
     bar.innerHTML =
       '<div class="fx-brand">' + MARK + '<div class="fx-brand-t"><b>Fact find</b><span class="fx-client"></span></div></div>' +
       '<span class="fx-save" aria-live="polite"></span>' +
+      '<button type="button" class="fx-ring" aria-label="Progress: show all sections"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="t" cx="18" cy="18" r="15.5"/><circle class="v" cx="18" cy="18" r="15.5"/></svg><b>0%</b></button>' +
       '<a class="fx-icon fx-wa" href="' + HELP868 + '" target="_blank" rel="noopener" aria-label="Ask HELP 868 on WhatsApp">' + ICON.wa + '</a>' +
       '<button type="button" class="fx-icon fx-menu-btn" aria-label="Menu">' + ICON.menu + '</button>';
     prog = el('button', 'fx-prog');
@@ -90,6 +91,7 @@
     document.body.insertBefore(bar, document.body.firstChild);
     $('.fx-menu-btn', bar).onclick = openMenu;
     prog.onclick = function () { if (window.innerWidth < 1024) openSheet(); };
+    $('.fx-ring', bar).onclick = function () { if (window.innerWidth < 1024) openSheet(); };
     // The live form keeps writing its own save note; mirror it.
     var ss = document.getElementById('saveStatus');
     if (ss) { var mirror = function () { $('.fx-save', bar).textContent = ss.textContent.replace(/\s+/g, ' ').trim(); }; mirror(); new MutationObserver(mirror).observe(ss, { childList: true, characterData: true, subtree: true }); }
@@ -161,6 +163,95 @@
     if (h && document.documentElement.classList.contains('fx')) { e.stopPropagation(); e.preventDefault(); }
   }, true);
 
+
+  /* ---------- the stage hero: where the agent is, in one glance ---------- */
+  var hero, snap;
+  function buildHero() {
+    var col = $('.main-col'); if (!col) return;
+    hero = el('div', 'fx-hero');
+    hero.innerHTML = '<div class="fx-hero-in"><div class="fx-hero-top"><span class="fx-hero-eye"></span><span class="fx-hero-count"></span></div>' +
+      '<div class="fx-hero-row"><span class="fx-hero-num"></span><div class="fx-hero-t"><h1></h1><p></p></div></div>' +
+      '<ol class="fx-steps" aria-label="Stages"></ol></div>';
+    col.insertBefore(hero, col.firstChild);
+  }
+  function paintHero(n, o, g, vs) {
+    if (!hero) return;
+    var s = sec(n), hint = s ? $('.section-title .hint', s) : null;
+    $('.fx-hero-eye', hero).textContent = 'Stage ' + (vs.indexOf(STAGES[g]) + 1) + ' of ' + vs.length + ' · ' + STAGES[g].name;
+    $('.fx-hero-count', hero).textContent = 'Section ' + (o.indexOf(n) + 1) + ' of ' + o.length;
+    $('.fx-hero-num', hero).textContent = o.indexOf(n) + 1;
+    $('h1', hero).textContent = titleOf(n);
+    $('p', hero).textContent = hint ? hint.textContent.trim() : '';
+    $('.fx-steps', hero).innerHTML = vs.map(function (st, i) {
+      var secs = st.secs.filter(visible);
+      var done = secs.length && secs.every(function (x) { return safe(function () { return isSectionComplete(x); }, false); });
+      var cur = st === STAGES[g];
+      return '<li class="' + (cur ? 'cur' : done ? 'done' : '') + '"><button type="button" data-stage="' + secs[0] + '"' + (cur ? ' aria-current="step"' : '') + '>' +
+        '<i>' + (done && !cur ? ICON.tick : (i + 1)) + '</i><span>' + esc(st.name) + '</span></button></li>';
+    }).join('');
+    $$('.fx-steps button', hero).forEach(function (b) {
+      b.onclick = function () {
+        var target = +b.getAttribute('data-stage'), nb = $('#sectionNav [data-nav-sec="' + target + '"]');
+        if (nb) nb.click(); else openOnly(target);
+        setTimeout(function () { top(); paint(); }, 60);
+      };
+    });
+  }
+
+  /* ---------- the client snapshot, beside the form on a wide screen ---------- */
+  function buildSnap() {
+    var c = document.getElementById('appContainer'); if (!c) return;
+    snap = el('aside', 'fx-snap'); snap.setAttribute('aria-label', 'Client snapshot');
+    c.appendChild(snap);
+  }
+  function money(v) {
+    var n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''));
+    if (!isFinite(n) || !n) return '';
+    return 'TT$' + (Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'm' : Math.round(n).toLocaleString('en-US'));
+  }
+  function txt(id) { var e = document.getElementById(id); return e ? e.textContent.trim() : ''; }
+  function paintSnap(vs) {
+    if (!snap) return;
+    var st = safe(function () { return state; }, {}) || {};
+    var name = clientName() || 'New client';
+    var initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase() || '·';
+    var kind = st.appType === 'advice' ? 'Advice on one need' : st.appType === 'full' ? 'Full fact find' : 'Kind not chosen yet';
+    var kids = [1, 2, 3, 4].filter(function (i) { return String(st['child' + i + 'Name'] || '').trim(); }).length;
+    var fam = [st.maritalStatus, st.spouseName && ('spouse ' + st.spouseName.split(' ')[0]), kids && (kids + (kids > 1 ? ' children' : ' child'))].filter(Boolean).join(' · ');
+    var inc = (Number(st.monthlyIncome) || 0) + (Number(st.spouseMonthlyIncome) || 0), exp = Number(st.monthlyExpenses) || 0;
+    var rows = [
+      ['Household income', inc ? money(inc) + ' / mo' : ''],
+      ['Spending', exp ? money(exp) + ' / mo' : ''],
+      ['Left over', inc && exp ? money(inc - exp) + ' / mo' : '']
+    ].filter(function (r) { return r[1]; });
+    var need = txt('lbNeed'), cover = txt('lbCover'), gap = txt('lbGap');
+    var flags = parseInt(txt('coachBadge'), 10) || 0;
+    var bars = vs.map(function (s) {
+      var secs = s.secs.filter(visible), d = secs.filter(function (x) { return safe(function () { return isSectionComplete(x); }, false); }).length;
+      var pct = secs.length ? Math.round(d / secs.length * 100) : 0;
+      return '<li><span>' + esc(s.name) + '</span><em><i style="width:' + pct + '%"></i></em><b>' + pct + '%</b></li>';
+    }).join('');
+    snap.innerHTML =
+      '<div class="fx-card fx-who"><span class="fx-av">' + esc(initials) + '</span><div><b>' + esc(name) + '</b><span>' + esc(kind) + '</span></div></div>' +
+      (fam ? '<div class="fx-card"><h4>Family</h4><p>' + esc(fam) + '</p></div>' : '') +
+      (rows.length ? '<div class="fx-card"><h4>Cash flow</h4><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') + '</dl></div>' : '') +
+      '<div class="fx-card fx-gapcard"><h4>Insurance need</h4><div class="fx-big">' + esc(gap || 'TT$ 0') + '</div>' +
+        '<dl><dt>Total need</dt><dd>' + esc(need || '—') + '</dd><dt>Cover and assets</dt><dd>' + esc(cover || '—') + '</dd></dl>' +
+        '<small>Worked out by the form as you go.</small></div>' +
+      (flags ? '<button type="button" class="fx-card fx-flags"><b>' + flags + '</b><span>RAI has ' + (flags > 1 ? 'points' : 'a point') + ' to look at</span>' + ICON.next + '</button>' : '') +
+      '<div class="fx-card"><h4>Completeness</h4><ul class="fx-bars">' + bars + '</ul></div>';
+    var fb = $('.fx-flags', snap); if (fb) fb.onclick = function () { var f = document.getElementById('coachFab'); if (f) f.click(); };
+  }
+
+  /* The dock sits over the form column, whatever the layout around it. */
+  function placeDock() {
+    if (!dock) return;
+    var col = $('.main-col');
+    if (window.innerWidth < 1024 || !col) { dock.style.left = ''; dock.style.width = ''; return; }
+    var r = col.getBoundingClientRect();
+    dock.style.left = Math.round(r.left) + 'px'; dock.style.width = Math.round(r.width) + 'px';
+  }
+
   /* ---------- the dock ---------- */
   function buildDock() {
     dock = el('nav', 'fx-dock');
@@ -228,6 +319,11 @@
     var fill = document.getElementById('progressFill'), p = fill ? parseInt(fill.style.width, 10) || 0 : 0;
     $('.fx-prog-p b', prog).textContent = p + '%';
     $('.fx-meter i', prog).style.width = p + '%';
+    var ring = $('.fx-ring', bar);
+    if (ring) { $('.v', ring).style.strokeDashoffset = String(97.4 * (1 - p / 100)); $('b', ring).textContent = p + '%'; ring.setAttribute('aria-label', p + '% complete: show all sections'); }
+    safe(function () { paintHero(n, o, g, vs); });
+    safe(function () { paintSnap(vs); });
+    placeDock();
     var cn = clientName();
     $('.fx-client', bar).textContent = cn || 'New client';
     if (dock) {
@@ -237,7 +333,7 @@
       dock.classList.toggle('fx-last', last);
     }
     // Advice-only hides sections 2-9: their stage names go with them.
-    $$('#sectionNav [data-nav-sec]').forEach(function (b) { b.hidden = !visible(+b.getAttribute('data-nav-sec')); });
+    $$('#sectionNav [data-nav-sec]').forEach(function (b) { var k = +b.getAttribute('data-nav-sec'); b.hidden = !visible(k); b.classList.toggle('fx-cur', k === n); if (k === n) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
     $$('#sectionNav .nav-stage').forEach(function (h) { var g = h.nextElementSibling; h.hidden = !!g && !$$('[data-nav-sec]', g).some(function (b) { return !b.hidden; }); });
     document.documentElement.setAttribute('data-fx-sec', n);
     if (n === 11) review();
@@ -334,7 +430,7 @@
   /* ---------- start ---------- */
   function start() {
     document.documentElement.classList.add('fx');
-    buildBar(); buildSheet();
+    buildBar(); buildSheet(); buildHero(); buildSnap();
     if (isAgent()) { document.documentElement.classList.add('fx-agent'); buildDock(); }
     if (!$('section.section.open')) {
       var o = order(), first = o[0];
@@ -345,7 +441,7 @@
     var t; var later = function () { clearTimeout(t); t = setTimeout(paint, 150); };
     new MutationObserver(later).observe(document.getElementById('appContainer') || document.body, { attributes: true, attributeFilter: ['class', 'style'], subtree: true });
     document.addEventListener('input', later, true);
-    window.addEventListener('resize', function () { if (window.innerWidth >= 1024) closeAll(); });
+    window.addEventListener('resize', function () { if (window.innerWidth >= 1024) closeAll(); placeDock(); });
     showQueue().then(flush);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(start, 0); });
