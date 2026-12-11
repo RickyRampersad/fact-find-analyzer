@@ -665,10 +665,10 @@
   @keyframes mpIn{from{opacity:0;transform:translateY(6px)}}
 </style>
 <script>
-/* The front page in the fact find's Sapphire (6 December 2026): on only for a device
-   switched to it (?look=new, kept on the device; ?look=classic goes back). See home/. */
+/* The front page in the fact find's Sapphire: on for everyone since 11 December 2026.
+   ?look=classic (kept on the device) goes back; ?look=new brings it back. See home/. */
 (function(){try{var m=location.search.match(/[?&]look=(new|classic)\b/);if(m)localStorage.setItem('ffh-look',m[1]);
-if(localStorage.getItem('ffh-look')==='new'){document.documentElement.className+=' hx';
+if(localStorage.getItem('ffh-look')!=='classic'){document.documentElement.className+=' hx';
 document.write('<link rel="stylesheet" href="home/home-x.css?v=1"><script src="home/home-x.js?v=1" defer><\/script>');}}catch(e){}})();
 </script>
 </head>
