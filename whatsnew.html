@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>What's new on the fact find · December 2026</title>
-<meta name="description" content="Since launch: 194 families, TT$248 million of need found, 54 plans approved, TT$8.3 million of cover in force, and clients rating the advice 4.9 out of 5. And the new fact find, live for every agent. 2 min 24.">
+<meta name="description" content="Since launch: 194 families, TT$248 million of need found, 54 plans approved, TT$8.3 million of cover in force, and clients rating the advice 4.9 out of 5. And the new fact find, live for every agent. 2 min 23.">
 <meta name="theme-color" content="#0E2240">
 <meta property="og:type" content="video.other">
 <meta property="og:title" content="The fact find since launch, and what's new · December 2026">
-<meta property="og:description" content="194 families. TT$248 million of cover they didn't have. 54 plans approved, clients rating the advice 4.9 out of 5. And the new fact find, live for every agent. 2 min 24, sound on.">
+<meta property="og:description" content="194 families. TT$248 million of cover they didn't have. 54 plans approved, clients rating the advice 4.9 out of 5. And the new fact find, live for every agent. 2 min 23, sound on.">
 <meta property="og:image" content="https://factfind360.com/whatsnew-card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -53,6 +53,10 @@ h1{font:800 clamp(1.9rem,5vw,3rem)/1.08 var(--display);letter-spacing:-.02em;mar
 .eyebrow{font-size:12px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:var(--cyan)}
 .film{position:relative;border-radius:18px;overflow:hidden;background:#000;box-shadow:0 30px 80px rgba(2,8,20,.6);border:1px solid var(--line);aspect-ratio:16/9}
 .film video{display:block;width:100%;height:100%}
+.film.tall{aspect-ratio:9/16;width:min(100%,420px);margin:0 auto}
+.cut{margin:10px 0 0;text-align:center}
+.cut button{font:inherit;font-size:14px;font-weight:700;color:var(--sky);background:none;border:1px solid var(--line);border-radius:999px;padding:0 18px;min-height:44px;cursor:pointer}
+.cut button:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
 .meta{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 2px 0;font-size:13px;color:var(--muted)}
 .chap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:8px;margin:22px 0 0;padding:0;list-style:none}
 .chap button{width:100%;min-height:48px;display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:rgba(19,44,82,.7);color:var(--white);font:600 15px/1.3 var(--sans);text-align:left;cursor:pointer}
@@ -84,7 +88,7 @@ h1{font:800 clamp(1.9rem,5vw,3rem)/1.08 var(--display);letter-spacing:-.02em;mar
 
   <span class="eyebrow">What's new · December 2026</span>
   <h1>The new fact find is live, for every agent.</h1>
-  <p class="lede">Since launch, this branch has sat down with 194 families and found TT$248 million of cover they didn't have. Clients rate the advice 4.9 out of 5. So we rebuilt the fact find around that gap. Two minutes 24, sound on.</p>
+  <p class="lede">Since launch, this branch has sat down with 194 families and found TT$248 million of cover they didn't have. Clients rate the advice 4.9 out of 5. So we rebuilt the fact find around that gap. Two minutes 23, sound on.</p>
 
   <div class="stats" aria-label="The branch since 1 July 2026">
     <div><b>194</b>families since launch</div>
@@ -95,12 +99,13 @@ h1{font:800 clamp(1.9rem,5vw,3rem)/1.08 var(--display);letter-spacing:-.02em;mar
     <div><b>17</b>advisors using it</div>
   </div>
 
-  <div class="film">
+  <div class="film" id="film">
     <video id="v" controls playsinline preload="metadata" poster="whatsnew-poster.jpg">
       <source src="whatsnew-dec2026.mp4" type="video/mp4">
     </video>
   </div>
-  <div class="meta"><span>2 min 24 · narrated by Andrew · captions in the picture</span><span>Branch totals since the first fact find on 1 July 2026, as at 11 December 2026 · the client shown is made up</span></div>
+  <div class="cut"><button type="button" id="cut">Watch the upright phone version</button></div>
+  <div class="meta"><span>2 min 23 · narrated by Andrew · captions in the picture · an upright version for phones</span><span>Branch totals since the first fact find on 1 July 2026, as at 11 December 2026 · the client shown is made up</span></div>
 
   <ul class="chap" id="chap" aria-label="Chapters"></ul>
 
@@ -129,6 +134,21 @@ h1{font:800 clamp(1.9rem,5vw,3rem)/1.08 var(--display);letter-spacing:-.02em;mar
             [72.7, 'Your client beside you'], [81.1, 'The cover gap'], [95.4, 'On the page they sign'], [102.1, 'A lighter start'],
             [109.5, 'On your phone'], [119.4, 'Two fixes for clients'], [130.0, 'Live now']];
   var v = document.getElementById('v'), ul = document.getElementById('chap');
+  /* Two cuts on one timeline: wide, and upright for a phone held upright. A phone
+     held upright starts on the upright one; the button swaps, keeping the place. */
+  var film = document.getElementById('film'), cut = document.getElementById('cut');
+  var CUT = { wide: ['whatsnew-dec2026.mp4', 'whatsnew-poster.jpg'], tall: ['whatsnew-dec2026-phone.mp4', 'whatsnew-poster-phone.jpg'] };
+  function label() { cut.textContent = film.classList.contains('tall') ? 'Watch the wide version instead' : 'Watch the upright phone version'; }
+  function setCut(tall, keep) {
+    var at = keep ? v.currentTime : 0, playing = keep && !v.paused, c = tall ? CUT.tall : CUT.wide;
+    film.classList.toggle('tall', tall); v.poster = c[1]; v.querySelector('source').src = c[0]; v.load(); label();
+    if (at > 0) v.addEventListener('loadedmetadata', function once() {
+      v.removeEventListener('loadedmetadata', once); try { v.currentTime = at; } catch (e) {}
+      if (playing) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+    });
+  }
+  if (window.matchMedia && matchMedia('(max-width: 640px) and (orientation: portrait)').matches) setCut(true, false); else label();
+  cut.onclick = function () { setCut(!film.classList.contains('tall'), true); };
   function mmss(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
   var btns = CH.map(function (c) {
     var li = document.createElement('li'), b = document.createElement('button');
