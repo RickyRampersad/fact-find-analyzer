@@ -336,7 +336,7 @@ html.fx .fx-sheet .nav-stage-group button:only-child::after { display: none; }
 html.fx .fx-sheet #sectionNav button.partial::before { background: conic-gradient(var(--x-act) 0 50%, var(--x-surface) 50% 100%); border-color: var(--x-act); color: var(--x-ink); text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
 html.fx .fx-sheet #sectionNav button.complete::before { content: ""; border-color: var(--x-ok); background-color: var(--x-ok); }
 html.fx .fx-sheet #sectionNav button.fx-cur::before { background: var(--x-act); border-color: var(--x-act); color: #fff; text-shadow: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--x-act) 18%, transparent); }
-html.fx .fx-sheet #sectionNav button.fx-cur.complete::before { content: ""; background-color: var(--x-ok); border-color: var(--x-ok); box-shadow: 0 0 0 5px color-mix(in srgb, var(--x-ok) 18%, transparent); }
+html.fx .fx-sheet #sectionNav button.fx-cur.complete::before { content: ""; background: var(--x-ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4L18 8' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat; border-color: var(--x-ok); box-shadow: 0 0 0 5px color-mix(in srgb, var(--x-ok) 18%, transparent); }
 html.fx .fx-sheet #sectionNav button.active:not(.fx-cur) { background: none; font-weight: 600; }
 html.fx .fx-sheet #sectionNav button.fx-cur { background: linear-gradient(90deg, var(--x-tint), transparent); color: var(--x-ink); font-weight: 700; }
 html.fx .fx-sheet .nav-stage { padding-left: 12px; }

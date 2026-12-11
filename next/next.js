@@ -354,7 +354,13 @@
     $('.fx-rai', dock).onclick = function () { var f = document.getElementById('coachFab'); if (f) f.click(); };
     var gap = document.getElementById('lbGap'), badge = document.getElementById('coachBadge');
     var mirror = function () {
-      if (gap) $('.fx-tv', dock).textContent = gap.textContent.trim();
+      if (gap) {
+        /* On a phone the bar has room for about seven characters: TT$450k, never TT$ 450,... */
+        var full = gap.textContent.trim(), n = amount(full), tv = $('.fx-tv', dock);
+        var short = Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'm' : Math.abs(n) >= 1e4 ? Math.round(n / 1e3) + 'k' : Math.round(n).toLocaleString('en-US');
+        tv.textContent = window.innerWidth < 480 && n ? 'TT$' + short : full;
+        tv.title = full;
+      }
       if (badge) { var n = parseInt(badge.textContent, 10) || 0, b = $('.fx-badge', dock); b.hidden = !n; b.textContent = n; }
     };
     mirror();
