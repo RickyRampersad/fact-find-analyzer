@@ -209,6 +209,80 @@
     if (!isFinite(n) || !n) return '';
     return 'TT$' + (Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'm' : Math.round(n).toLocaleString('en-US'));
   }
+  /* The cover gap as one picture: what the client has, and what is missing.
+     Shown only once the form has a need to measure: an empty card is noise. */
+  function amount(t) { var n = Number(String(t || '').replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; }
+  function gapParts(needT, gapT) {
+    var need = amount(needT), gap = amount(gapT);
+    if (!(need > 0)) return null;
+    var short = Math.max(0, Math.min(need, gap)), have = need - short;
+    var pc = Math.round(have / need * 100);
+    if (short > 0 && pc === 100) pc = 99;
+    if (have > 0 && pc === 0) pc = 1;
+    return { need: need, have: have, short: short, pc: pc };
+  }
+  function gapBar(g, fresh) {
+    var label = g.short > 0 ? (g.pc + '% covered, ' + (100 - g.pc) + '% still to cover') : 'Fully covered';
+    return '<div class="fx-gapbar' + (fresh ? ' fx-in' : '') + '" role="img" aria-label="' + esc(label) + '">' +
+      (g.have > 0 ? '<i class="fx-gc" style="flex-grow:' + g.pc + '"></i>' : '') +
+      (g.short > 0 ? '<i class="fx-gg" style="flex-grow:' + (100 - g.pc) + '"></i>' : '') + '</div>' +
+      '<ul class="fx-gapkey">' +
+        '<li><span class="fx-k fx-gc"></span>Has now<b>' + esc(money(g.have) || 'TT$0') + '</b></li>' +
+        (g.short > 0 ? '<li><span class="fx-k fx-gg"></span>Still to cover<b>' + esc(money(g.short)) + '</b></li>' : '') +
+      '</ul>';
+  }
+  var snapHadGap = false, snapHtml = '';
+  function gapCard(needT, gapT) {
+    var g = gapParts(needT, gapT), fresh = !!g && !snapHadGap;
+    snapHadGap = !!g; if (!g) return '';
+    return '<div class="fx-card fx-gapcard"><h4>Cover gap</h4>' +
+      '<div class="fx-big">' + (g.short > 0 ? esc(money(g.short)) : 'Covered') + '</div>' +
+      '<p class="fx-gapsub">' + (g.short > 0 ? 'still to cover, of a ' + esc(money(g.need)) + ' need' : 'The whole ' + esc(money(g.need)) + ' need is met') + '</p>' +
+      gapBar(g, fresh) + '<small>Cover and assets the client has, against the need the form worked out.</small></div>';
+  }
+  /* The same picture across the top of the Needs, Advice and Sign off screens,
+     for every screen too narrow to show the snapshot beside the form. */
+  var gapStrip, gapStripHtml = '';
+  function paintGapStrip(n) {
+    var col = $('.main-col'); if (!col || !hero) return;
+    var g = n >= 7 ? gapParts(txt('lbNeed'), txt('lbGap')) : null;
+    var fresh = !!g && !gapStripHtml;
+    var h = g ? '<div class="fx-strip-t"><b>' + (g.short > 0 ? esc(money(g.short)) + ' still to cover' : 'The need is covered') + '</b><span>' + g.pc + '% of a ' + esc(money(g.need)) + ' need is met</span></div>' + gapBar(g, fresh) : '';
+    if (h === gapStripHtml) return;
+    gapStripHtml = h;
+    if (!gapStrip) { gapStrip = el('div', 'fx-strip'); col.insertBefore(gapStrip, hero.nextSibling); }
+    gapStrip.hidden = !h;
+    gapStrip.innerHTML = h;
+  }
+
+  /* The first screen, made lighter: the welcome becomes one line, and the
+     Insurance Act notice folds into a panel the agent opens to read aloud.
+     Nothing is removed: the notice is the form's own, moved, and it prints. */
+  function simplifyStart() {
+    var s = sec(1); if (!s || $('.fx-notice', s)) return;
+    var w = $('.rai-edu-panel', s), lb = $('.legal-block', s);
+    if (w) {
+      w.classList.add('fx-hide');
+      var lead = el('p', 'fx-lead', 'Read the notice to your client, choose their consent below, then confirm your details. Everything saves as you go.');
+      w.parentNode.insertBefore(lead, w);
+    }
+    if (lb) {
+      var box = el('div', 'fx-notice');
+      box.innerHTML = '<button type="button" class="fx-notice-h" aria-expanded="false" aria-controls="fxNoticeBody">' +
+        '<span class="fx-notice-i" aria-hidden="true">§</span><span class="fx-notice-t"><b>Important notice · Insurance Act 2018</b><small>Read this to your client. Tap to open.</small></span>' + ICON.next + '</button>' +
+        '<div class="fx-notice-b" id="fxNoticeBody"></div>';
+      lb.parentNode.insertBefore(box, lb);
+      $('.fx-notice-b', box).appendChild(lb);
+      var btn = $('.fx-notice-h', box);
+      btn.onclick = function () {
+        var open = btn.getAttribute('aria-expanded') !== 'true';
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        box.classList.toggle('on', open);
+        $('small', btn).textContent = open ? 'Read this to your client. Tap to fold away.' : 'Read this to your client. Tap to open.';
+      };
+    }
+  }
+
   function txt(id) { var e = document.getElementById(id); return e ? e.textContent.trim() : ''; }
   function paintSnap(vs) {
     if (!snap) return;
@@ -224,22 +298,23 @@
       ['Spending', exp ? money(exp) + ' / mo' : ''],
       ['Left over', inc && exp ? money(inc - exp) + ' / mo' : '']
     ].filter(function (r) { return r[1]; });
-    var need = txt('lbNeed'), cover = txt('lbCover'), gap = txt('lbGap');
+    var need = txt('lbNeed'), gap = txt('lbGap');
     var flags = parseInt(txt('coachBadge'), 10) || 0;
     var bars = vs.map(function (s) {
       var secs = s.secs.filter(visible), d = secs.filter(function (x) { return safe(function () { return isSectionComplete(x); }, false); }).length;
       var pct = secs.length ? Math.round(d / secs.length * 100) : 0;
       return '<li><span>' + esc(s.name) + '</span><em><i style="width:' + pct + '%"></i></em><b>' + pct + '%</b></li>';
     }).join('');
-    snap.innerHTML =
+    var html =
       '<div class="fx-card fx-who"><span class="fx-av">' + esc(initials) + '</span><div><b>' + esc(name) + '</b><span>' + esc(kind) + '</span></div></div>' +
       (fam ? '<div class="fx-card"><h4>Family</h4><p>' + esc(fam) + '</p></div>' : '') +
       (rows.length ? '<div class="fx-card"><h4>Cash flow</h4><dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') + '</dl></div>' : '') +
-      '<div class="fx-card fx-gapcard"><h4>Insurance need</h4><div class="fx-big">' + esc(gap || 'TT$ 0') + '</div>' +
-        '<dl><dt>Total need</dt><dd>' + esc(need || '—') + '</dd><dt>Cover and assets</dt><dd>' + esc(cover || '—') + '</dd></dl>' +
-        '<small>Worked out by the form as you go.</small></div>' +
+      gapCard(need, gap) +
       (flags ? '<button type="button" class="fx-card fx-flags"><b>' + flags + '</b><span>RAI has ' + (flags > 1 ? 'points' : 'a point') + ' to look at</span>' + ICON.next + '</button>' : '') +
       '<div class="fx-card"><h4>Completeness</h4><ul class="fx-bars">' + bars + '</ul></div>';
+    if (html === snapHtml) return;
+    snapHtml = html;
+    snap.innerHTML = html;
     var fb = $('.fx-flags', snap); if (fb) fb.onclick = function () { var f = document.getElementById('coachFab'); if (f) f.click(); };
   }
 
@@ -323,6 +398,7 @@
     if (ring) { $('.v', ring).style.strokeDashoffset = String(97.4 * (1 - p / 100)); $('b', ring).textContent = p + '%'; ring.setAttribute('aria-label', p + '% complete: show all sections'); }
     safe(function () { paintHero(n, o, g, vs); });
     safe(function () { paintSnap(vs); });
+    safe(function () { paintGapStrip(n); });
     placeDock();
     var cn = clientName();
     $('.fx-client', bar).textContent = cn || 'New client';
@@ -431,6 +507,7 @@
   function start() {
     document.documentElement.classList.add('fx');
     buildBar(); buildSheet(); buildHero(); buildSnap();
+    safe(simplifyStart);
     if (isAgent()) { document.documentElement.classList.add('fx-agent'); buildDock(); }
     if (!$('section.section.open')) {
       var o = order(), first = o[0];

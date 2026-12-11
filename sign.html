@@ -84,6 +84,21 @@ h1{font:700 clamp(1.6rem,6vw,2rem)/1.15 var(--display);letter-spacing:-.015em;ma
 .rec .why{margin-top:11px;background:var(--teal-tint);border-left:3px solid var(--teal);border-radius:0 9px 9px 0;padding:9px 12px;font-size:14px;color:var(--ink-2)}
 .rec .why strong{color:var(--teal-deep)}
 
+/* the cover gap, in one picture */
+.gapcard{background:linear-gradient(160deg,var(--teal-tint),var(--card) 62%)}
+.gap-big{font:700 clamp(1.5rem,6vw,1.85rem)/1.1 var(--display);letter-spacing:-.01em;margin:0}
+.gap-sub{margin:4px 0 14px;color:var(--ink-2);font-size:14.5px}
+.gapbar{display:flex;gap:2px;height:16px;border-radius:5px;overflow:hidden;background:var(--line)}
+.gapbar i{display:block;min-width:4px}
+.g-have{background:var(--teal-deep)}
+.g-short{background:var(--amber);background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.3) 0 3px,transparent 3px 7px)}
+.gapkey{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:7px;font-size:14px;color:var(--ink-2)}
+.gapkey li{display:flex;align-items:center;gap:9px}
+.gapkey b{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
+.gapkey .k{width:12px;height:12px;border-radius:3px;flex:none}
+.gap-note{margin:12px 0 0;font-size:13.5px;color:var(--muted)}
+@media (prefers-reduced-motion:no-preference){.gapbar{animation:gapGrow .8s cubic-bezier(.2,.8,.2,1) both}@keyframes gapGrow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}}
+
 /* ticks */
 .tick{display:flex;gap:12px;align-items:flex-start;padding:12px 2px;cursor:pointer;font-size:15px;color:var(--ink-2)}
 .tick + .tick{border-top:1px solid var(--line)}
@@ -234,6 +249,29 @@ textarea:focus,input[type=text]:focus{outline:3px solid rgba(13,148,136,.25);bor
   var WORDS = { 1: 'Poor', 2: 'Not good enough', 3: 'It was fine', 4: 'Good', 5: 'Excellent' };
   var STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.3l-5.8 3.1 1.2-6.5L2.6 9.4l6.5-.8z"/></svg>';
 
+  /* The family's need against what they already have, drawn from the figures
+     the fact find worked out. Sent by the server (block 49) for a full fact
+     find only; an advice-only file has no full need, so it has no picture. */
+  function gapCard(d) {
+    var g = d.gap || {}, need = Number(g.need) || 0, short = Math.max(0, Math.min(need, Number(g.short) || 0));
+    if (!(need > 0) || d.adviceOnly) return '';
+    var have = need - short, pc = Math.round(have / need * 100);
+    if (short > 0 && pc === 100) pc = 99;
+    if (have > 0 && pc === 0) pc = 1;
+    var label = short > 0 ? pc + '% of the need is covered, ' + (100 - pc) + '% is not' : 'The whole need is covered';
+    return '<section class="card gapcard"><h2>Your family\u2019s need, in one picture</h2>' +
+      '<p class="gap-big">' + (short > 0 ? money(short) + ' still to cover' : 'Your need is covered') + '</p>' +
+      '<p class="gap-sub">If your income stopped, your family would need ' + money(need) + '. ' +
+        (have > 0 ? 'You already have ' + money(have) + ' in cover and assets.' : 'Nothing is in place for it yet.') + '</p>' +
+      '<div class="gapbar" role="img" aria-label="' + esc(label) + '">' +
+        (have > 0 ? '<i class="g-have" style="flex-grow:' + pc + '"></i>' : '') +
+        (short > 0 ? '<i class="g-short" style="flex-grow:' + (100 - pc) + '"></i>' : '') + '</div>' +
+      '<ul class="gapkey"><li><span class="k g-have"></span>You have now<b>' + (money(have) || 'TT$0') + '</b></li>' +
+        (short > 0 ? '<li><span class="k g-short"></span>Still to cover<b>' + money(short) + '</b></li>' : '') + '</ul>' +
+      (short > 0 && d.recs && d.recs.length ? '<p class="gap-note">Below is what ' + esc(d.advFirst) + ' recommends towards it.</p>' : '') +
+      '</section>';
+  }
+
   function drawSign() {
     var d = DATA, h = '';
     h += '<section class="hero"><div class="eyebrow">Confirm and sign</div>' +
@@ -241,6 +279,7 @@ textarea:focus,input[type=text]:focus{outline:3px solid rgba(13,148,136,.25);bor
          '<p>Prepared with ' + esc(d.advisor || 'your advisor') + '. Check it, rate the advice, and sign. It takes about a minute.</p></section>';
     h += '<ol class="steps" aria-label="Three steps"><li class="on">Check</li><li id="st2">Rate</li><li id="st3">Sign</li></ol>';
 
+    h += gapCard(d);
     if (d.recs && d.recs.length) {
       h += '<section class="card"><h2>What you are confirming</h2>';
       d.recs.forEach(function (r) {
@@ -309,7 +348,7 @@ textarea:focus,input[type=text]:focus{outline:3px solid rgba(13,148,136,.25);bor
       if (!n) { b.className = 'better'; return; }
       if (n <= 3) {
         b.className = 'better show low';
-        lb.textContent = 'What would have made it better?';
+        lb.textContent = 'What would have made it better? (optional)';
         ta.placeholder = 'Say it plainly. The branch manager reads these.';
         nt.textContent = 'The branch manager looks at every one of these personally. It is not shown to anyone else.';
       } else {
@@ -384,7 +423,7 @@ textarea:focus,input[type=text]:focus{outline:3px solid rgba(13,148,136,.25);bor
     if (first) return showErr('Please tick the box' + (boxes.length > 1 ? 'es' : '') + ' above. That is what you are signing.', first);
     if (!picked) return showErr('Please rate the advice. It is how we keep it good.', document.querySelector('.star'));
     var words = ($('betterText').value || '').trim();
-    if (picked <= 3 && !words) return showErr('Please tell us what would have made it better. That is the part we can act on.', $('betterText'));
+    if (picked <= 3 && !words) words = '(No comment given)';   /* optional for the client; the server still wants a line with a low rating */
     if (!pad.st.drawn) return showErr('Please sign in the box, or use your typed name.', pad.canvas);
     var name = ($('signName').value || '').trim();
     if (!name) return showErr('Please type your name.', $('signName'));
