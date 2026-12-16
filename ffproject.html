@@ -2312,12 +2312,14 @@ const RAI_MASCOT = `<svg class="rai-avatar" viewBox="0 0 64 64" xmlns="http://ww
 <script>
 /* The "next" layout, on for every agent since 11 December 2026. ?ui=classic
    (kept on the device) goes back to the old layout; ?ui=next brings it back.
-   A review or view link (?id=) keeps the classic layout unless the device has
-   chosen next, because the new shell was built and tested for an agent filling
-   a fact find. It never touches the fields or the submission: see next/next.js. */
+   A review or view link (?id=) always opens in the classic layout, whatever the
+   device chose before: the manager's review, the client's rating, the insights
+   and the sign-off are laid out there, and the new shell (one section at a
+   time, built for an agent filling a fact find) hid them from a manager whose
+   phone had opened the new look. Only ?ui=next in that same link overrides it. It never touches the fields or the submission: see next/next.js. */
 (function(){try{var q=location.search,m=q.match(/[?&]ui=(next|classic)\b/),t=q.match(/[?&]theme=(plum|sapphire|ember|reef)\b/);
 if(m)localStorage.setItem('ff-ui',m[1]);if(t)localStorage.setItem('ff-theme',t[1]);
-var pref=localStorage.getItem('ff-ui');if(pref==='next'||(!pref&&!/[?&]id=/.test(q))){var h=document.documentElement,th=t?t[1]:'sapphire';if(!/^(plum|sapphire|ember|reef)$/.test(th||''))th='sapphire';h.className+=' fx';h.setAttribute('data-ffx-theme',th);
+var pref=localStorage.getItem('ff-ui'),isId=/[?&]id=/.test(q);if(isId?(m&&m[1]==='next'):pref!=='classic'){var h=document.documentElement,th=t?t[1]:'sapphire';if(!/^(plum|sapphire|ember|reef)$/.test(th||''))th='sapphire';h.className+=' fx';h.setAttribute('data-ffx-theme',th);
 document.write('<link rel="stylesheet" href="next/next.css?v=7"><script src="next/next.js?v=7" defer><\/script>');}
 if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.write('<script src="next/intake.js?v=1" defer><\/script>');}catch(e){}})();
 </script>
