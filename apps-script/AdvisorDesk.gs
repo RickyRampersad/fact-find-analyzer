@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26g',
+  VERSION: '2026-12-26h',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -206,11 +206,13 @@ function deskSendClient_(b, live) {
     if (!clientId) return { ok: false, reason: 'client_not_on_whatsapp_yet' };
     if (!live && deskTesters_().indexOf(clientId) < 0) return { ok: false, reason: 'client_not_a_test_chat' };
     var first = String(c.client || '').split(/\s+/)[0] || 'there';
-    deskRioText_(clientId, (live ? '' : 'TEST. ') + 'Hello ' + first + '. Here is a short summary of your needs analysis from your agent, ' + agent + '.' +
+    var upd = deskChangedText_(c, deskClean_(b.advisor_change_note));
+    deskRioText_(clientId, (live ? '' : 'TEST. ') + 'Hello ' + first + '. ' + (upd ? 'Your agent, ' + agent + ', has updated your needs analysis.\n\n' + upd + '\n\nHere is the new summary.' : 'Here is a short summary of your needs analysis from your agent, ' + agent + '.') +
       (c.clientSummary ? '\n\n' + c.clientSummary : '') +
       '\n\n📎 The Guardian fact find attached is the full record you are approving.');
     var sent = deskSendPdf_(clientId, c, 'client chat');
     c.clientContact = clientId; c.clientPhone = phone; c.sentVia = 'whatsapp'; c.status = 'with client'; c.sentAt = Date.now();
+    if (upd) { c.lastAsked = ''; c.prevFields = null; try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_change_note', value: '' }] }); } catch (x) {} }
     deskSaveCase_(c);
     deskRio_('put', '/contact/id:' + encodeURIComponent(clientId), { custom_fields: [{ name: DESK.APPROVAL_FIELD, value: c.id + '.v' + c.version + '.' + Utilities.formatDate(new Date(), DESK.TZ, 'ddHHmmss') }] });
     deskLog_(c.id, c.version, 'send client', advisor, c.advisorName, c.client, clientId, c.mode, '', '', 'WhatsApp', sent ? 'ok' : 'pdf not sent', phone.slice(0, 5) + '…');
@@ -256,10 +258,11 @@ function deskClientReply_(b, live) {
   if (String(b.contactId) !== String(c.clientContact)) return { ok: false, reason: 'not_this_client' };
   var answered = +m[2];
   var approved = /approve/i.test(deskClean_(b.answer)) && !/change/i.test(deskClean_(b.answer));
-  var change = deskClean_(b.change).slice(0, 900);
+  var change = String(b.change == null ? '' : b.change).split(/\n/).map(deskClean_).filter(function (x) { return x && x !== '-'; }).join('\n').slice(0, 900);
   var stale = answered !== c.version;
   var text;
   if (stale) {
+    try { deskRioText_(c.clientContact, 'That answer was for an earlier version of your needs analysis. The latest version (' + c.version + ') is in this chat; please use its buttons.'); } catch (x) {}
     text = (live ? '' : 'TEST. ') + c.client + ' answered on version ' + answered + ', but you have since made version ' + c.version +
       '. Their answer was: ' + (approved ? 'Approve' : 'Ask for a change' + (change ? ' ("' + change + '")' : '')) + '. Send version ' + c.version + ' for a fresh approval.';
   } else if (approved) {
@@ -268,8 +271,13 @@ function deskClientReply_(b, live) {
       c.client + ' through DocuSign to sign. If anything changes now, it needs a fresh approval.';
   } else {
     c.status = 'change asked'; c.change = change;
-    text = '✏️ ' + (live ? '' : 'TEST. ') + c.client + ' asked for a change to version ' + c.version + ':\n"' + (change || 'no details given') +
-      '"\n\nSay *edit* to update the answers, then preview and send again. The new version needs a fresh approval.';
+    /* CHANGE LOOP (26 Dec 2026, Ricky): keep what the client saw, so the next version can say what changed. */
+    var keep = {}, pf = (c.data && c.data.fields) || {};
+    Object.keys(pf).forEach(function (k) { if (/^(Monthly Income|House 16|Advisors Recommendation(-\d)?|Reasons for Choice(-\d)?)$/.test(k)) keep[k] = pf[k]; });
+    c.prevFields = keep; c.lastAsked = change; c.lastAskedVersion = c.version;
+    text = '✏️ ' + (live ? '' : 'TEST. ') + c.client + ' asked for changes to version ' + c.version + ':\n' +
+      (change ? change.split('\n').filter(String).map(function (x) { return '• ' + x; }).join('\n') : '• No details given') +
+      '\n\nSay *edit* to update the answers, then preview and send again. ' + c.client + ' will see each request and what changed, and approves the new version.';
   }
   deskSaveCase_(c);
   deskRioText_(c.advisorContact, text);
@@ -684,6 +692,22 @@ function deskAdvisorEmail_(c, live) {
 
 /* CLIENT SUMMARY (26 Dec 2026, Ricky): a short read in the client's chat and email, from the same answers as the form.
    No workings, no empty recommendation lines. Wording for real clients still needs Ricky's okay. */
+/* What changed since the version the client asked to change: each request, then each line that moved, then anything kept. */
+function deskChangedText_(c, note) {
+  if (!c.lastAsked || !c.prevFields) return '';
+  var nf = c.data.fields || {}, out = ['✏️ *You asked for*'].concat(String(c.lastAsked).split('\n').filter(String).map(function (x) { return '• ' + x; }));
+  var label = { 'Monthly Income': 'Monthly income', 'House 16': 'Monthly expenses' }, moved = [];
+  Object.keys(c.prevFields).forEach(function (k) {
+    var was = c.prevFields[k] || '-', now = nf[k] || '-';
+    if (was !== now) moved.push('• ' + (label[k] || (/Reasons/.test(k) ? 'Reason' : 'Recommendation')) + ': was ' + was + ', now *' + now + '*');
+  });
+  out.push('', '🔄 *What changed*');
+  out = out.concat(moved.length ? moved : ['• Nothing on the form changed.']);
+  if (note && !/^(-|none|no)$/i.test(note)) out.push('', '💬 *From your agent*', note.slice(0, 400));
+  else if (!moved.length) out.push('', '💬 Your agent will explain why nothing changed.');
+  return out.join('\n').slice(0, 1200);
+}
+
 function deskClientSummary_(b) {
   var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money);
   var told = [
