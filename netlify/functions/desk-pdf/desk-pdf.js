@@ -28,7 +28,7 @@ const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6
 const NAVY = rgb(0, 0.16, 0.45);
 /* Typed answers (26 Dec 2026, Ricky): dark blue, so they stand apart from the printed black and still read in black and white,
    and lined up on the left of each box. */
-const INK = '0 0.16 0.45 rg';
+const INK = '0.122 0.31 0.847 rg';   // royal blue #1F4FD8, like a blue pen (Ricky, 26 Dec: "a lot more brighter")
 const HEAD = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 
 function notFound() { return { statusCode: 404, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'Not found' }; }
