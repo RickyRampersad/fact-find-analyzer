@@ -15,7 +15,7 @@
  *
  * Address: https://factfind360.com/desk-pdf/<token>/<file name>.pdf   (netlify.toml sends /desk-pdf/* here)
  */
-const { PDFDocument, StandardFonts, rgb, degrees } = require('./pdf-lib.min.js');
+const { PDFDocument, StandardFonts, TextAlignment, rgb, degrees } = require('./pdf-lib.min.js');
 const { getStore, connectLambda } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, bundled into one file
 
 /* READY COPY (26 Dec 2026): WhatsApp checks the address before it collects the file and gives up on a slow answer,
@@ -26,6 +26,9 @@ const SERVE_SECONDS = 300, SERVE_TIMES = 3;
 
 const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6bRR9gTQ-Y-Yc1up0FNGkCKGaQdet-APT1PJsrAxxJ3dsQ/exec';
 const NAVY = rgb(0, 0.16, 0.45);
+/* Typed answers (26 Dec 2026, Ricky): dark blue, so they stand apart from the printed black and still read in black and white,
+   and lined up on the left of each box. */
+const INK = '0 0.16 0.45 rg';
 const HEAD = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 
 function notFound() { return { statusCode: 404, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'Not found' }; }
@@ -123,7 +126,13 @@ async function deskFill(data) {
       const lines = text.split('\n').reduce((n, ln) => n + Math.max(1, Math.ceil(font.widthOfTextAtSize(ln, size) / Math.max(20, r.width - 6))), 0);
       while (size > 4.5 && lines * size * 1.2 > r.height) size -= 0.5;
     }
-    try { f.setFontSize(size); f.updateAppearances(font); } catch (e) {}
+    try {
+      f.setAlignment(TextAlignment.Left);
+      f.setFontSize(size);
+      const da = String(f.acroField.getDefaultAppearance() || '/Helv ' + size + ' Tf');
+      f.acroField.setDefaultAppearance(da.replace(/[\d.\s]+(?:rg|g|k)\b/g, ' ').replace(/\s+/g, ' ').trim() + ' ' + INK);
+      f.updateAppearances(font);
+    } catch (e) {}
   }
   for (const name of (data.checks || [])) { try { form.getCheckBox(String(name)).check(); } catch (e) {} }
   const tag = String(data.tag || '');

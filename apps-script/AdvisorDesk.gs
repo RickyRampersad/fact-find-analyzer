@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26d',
+  VERSION: '2026-12-26e',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -143,7 +143,7 @@ function deskPreview_(b, live) {
   var c = deskCase_(advisor, client);
   c.data = { fields: values.fields, checks: values.checks, tag: tag, name: deskFileName_(client, c.version) };
   c.missing = values.missing; c.summary = values.summary; c.status = 'previewed';
-  c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskClean_(b.advisorCode);
+  c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskAgentCode_(b);
   c.advisorEmail = deskClean_(b.advisorEmail); c.clientEmail = deskClean_(b.advisor_client_email);
   c.mode = deskClean_(b.advisor_ff_mode);
   deskSaveCase_(c);
@@ -290,6 +290,46 @@ function deskSaveFor_(fund, years, rate) {       // monthly saving at the start 
   return fund * r / (Math.pow(1 + r, n) - 1) / (1 + r);
 }
 
+/* AGENT NUMBER (26 Dec 2026): the form's Agent # box. Taken from what the desk was sent, else from the FactFind360 agent
+   list (codes and names only, copied from ffproject.html AGENT_ROSTER). Blank and listed as missing when neither has it. */
+var DESK_AGENTS = {
+  'ricky rampersad': 'A00427',
+  'narissa mohammed': 'A01066',
+  'kerwyn ramroach': 'A01363',
+  'premchand dookran': 'A03522',
+  'akaash kalladeen': 'A06869',
+  'joy barbara sammah': 'A07347',
+  'faizal mohammed': 'A07350',
+  'meera persad khan': 'A08413',
+  'petra chadee': 'A09088',
+  'gary sookdeo': 'A09281',
+  'randolph gonzales': 'A09311',
+  'neil ramnanan': 'A10024',
+  'dhalina heeraman': 'A10338',
+  'varun seegolam': 'A10428',
+  'anthony simmons': 'A10934',
+  'darryl manick': 'A11238',
+  'tricia baksh': 'A11801',
+  'malcolm sooknanan': 'A12001',
+  'chris badaloo': 'A12173',
+  'fawwaz mohamed': 'A12397',
+  'stephanie rajkumar': 'A12408',
+  'john boodhoo': 'A12530',
+  'jamil khan': 'A12663',
+  'crystal fraser': 'A13063',
+  'alyssa joseph': 'A13088',
+  'naila samuel': 'A13617',
+  'daniel bhagwandas': 'A13682',
+  'felicia rampersad': 'A13710',
+  'rajiv soodoo': 'A14158'
+};
+function deskAgentCode_(b) {
+  var given = deskClean_(b.advisorCode);
+  if (/^[A-Z]\d{4,6}$/i.test(given)) return given.toUpperCase();
+  var name = deskClean_(b.advisorName).toLowerCase().replace(/\s+/g, ' ').trim();
+  return DESK_AGENTS[name] || '';
+}
+
 function deskFormValues_(b) {
   var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money);
   var quick = !/full/i.test(String(b.advisor_ff_mode || ''));
@@ -313,7 +353,9 @@ function deskFormValues_(b) {
   var f = {}, checks = [], missing = [], notes = [];
 
   /* page 1 */
-  f['Textfield'] = client; f['Textfield-0'] = deskClean_(b.advisorName); f['Textfield-1'] = deskClean_(b.advisorCode);
+  var agentCode = deskAgentCode_(b);
+  f['Textfield'] = client; f['Textfield-0'] = deskClean_(b.advisorName); f['Textfield-1'] = agentCode;
+  if (!agentCode) missing.push('Agent number (advisor not found in the FactFind360 agent list)');
   /* page 2 */
   f['Full Name'] = client; f['Email Address'] = deskClean_(b.advisor_client_email);
   if (income != null) f['Monthly Income'] = deskMoney_(income) + ' (band ' + (you.income || '') + ')';
