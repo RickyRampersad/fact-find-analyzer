@@ -39,7 +39,7 @@ exports.handler = async function (event) {
   if (!/^[A-Za-z0-9]{40,96}$/.test(token)) return notFound();
   const method = String(event.httpMethod || 'GET').toUpperCase();
   let store = null;
-  try { connectLambda(event); store = getStore({ name: 'desk-pdf', consistency: 'strong' }); } catch (e) { store = null; }
+  try { connectLambda(event); store = getStore('desk-pdf'); } catch (e) { store = null; }
 
   if (method === 'GET' || method === 'HEAD') {
     const ready = store ? await serveReady(store, token, method) : null;
