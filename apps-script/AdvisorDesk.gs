@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26f',
+  VERSION: '2026-12-26g',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -109,6 +109,14 @@ function deskWebhook_(e) {
       return deskOut_(r);
     }
     if (action === 'client_reply') return deskOut_(deskClientReply_(b, live));
+    if (action === 'change_part' || action === 'change_add') return deskOut_(deskChange_(b, live, action));
+    if (action === 'check_phone') {
+      /* The client's WhatsApp number (26 Dec 2026, Ricky): seven digits, 868 added quietly; dashes, spaces, +1 or 868 typed anyway
+         are fine when seven digits are left. A good number is written back as "868 678 1234" for the confirmation. */
+      var ph = deskPhone_(b.advisor_client_phone);
+      if (ph) deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [{ name: 'advisor_client_phone', value: ph.replace(/^\+1(868)(\d{3})(\d{4})$/, '$1 $2 $3') }] });
+      return deskOut_({ ok: !!ph });
+    }
     if (action === 'agent_approved') {
       var ar = deskAgentApproved_(b, live);
       deskRioText_(contact, ar.ok ? '✅ Marked as approved by your client (version ' + ar.version + ').\n\nNext: download the typed form and send it to your client through DocuSign to sign. Use this one typed form only.'
@@ -148,6 +156,7 @@ function deskPreview_(b, live) {
   c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskAgentCode_(b);
   c.advisorEmail = deskClean_(b.advisorEmail); c.clientEmail = deskClean_(b.advisor_client_email);
   c.mode = deskClean_(b.advisor_ff_mode);
+  c.clientSummary = deskClientSummary_(b);
   deskSaveCase_(c);
 
   var pdf = deskPdfBlob_(c, 'advisor email');                  // through the same one-time address, used here once
@@ -187,6 +196,8 @@ function deskSendClient_(b, live) {
     c.missing = (c.missing || []).filter(function (x) { return !/^Date of birth/.test(x); });
     c.addendum = (c.addendum || []).filter(function (x) { return !/^- Date of birth/.test(x); });
   }
+  if (deskClean_(b.advisor_client_dob)) try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_client_dob', value: '' }] }); } catch (x) {}
+  c.pendingChanges = [];
   if (via === 'whatsapp') {
     var phone = deskPhone_(b.advisor_client_phone);
     if (!phone) return { ok: false, reason: 'phone' };
@@ -195,8 +206,9 @@ function deskSendClient_(b, live) {
     if (!clientId) return { ok: false, reason: 'client_not_on_whatsapp_yet' };
     if (!live && deskTesters_().indexOf(clientId) < 0) return { ok: false, reason: 'client_not_a_test_chat' };
     var first = String(c.client || '').split(/\s+/)[0] || 'there';
-    deskRioText_(clientId, (live ? '' : 'TEST. ') + 'Hello ' + first + '. Your agent, ' + agent + ', would like you to look at your needs analysis. ' +
-      'Please review it, then tap Approve so your forms can be prepared for signing by DocuSign, or tap Ask for a change.');
+    deskRioText_(clientId, (live ? '' : 'TEST. ') + 'Hello ' + first + '. Here is a short summary of your needs analysis from your agent, ' + agent + '.' +
+      (c.clientSummary ? '\n\n' + c.clientSummary : '') +
+      '\n\n📎 The Guardian fact find attached is the full record you are approving.');
     var sent = deskSendPdf_(clientId, c, 'client chat');
     c.clientContact = clientId; c.clientPhone = phone; c.sentVia = 'whatsapp'; c.status = 'with client'; c.sentAt = Date.now();
     deskSaveCase_(c);
@@ -238,6 +250,7 @@ function deskClientReply_(b, live) {
   var m = ref.match(/^(AD-[A-Za-z0-9]+)\.v(\d+)(\.\d+)?$/);
   b.answer = b.answer || b.advisor_client_answer; b.change = b.change || b.advisor_client_change;
   var c = m ? deskLoadCase_(m[1]) : null;
+  if (c && c.pendingChanges && c.pendingChanges.length) { b.change = c.pendingChanges.join('\n') + (/^\s*-?\s*$/.test(deskClean_(b.change)) ? '' : '\n' + deskClean_(b.change)); c.pendingChanges = []; }
   if (!c) return { ok: false, reason: 'no_case' };
   if (!live && deskTesters_().indexOf(String(c.advisorContact)) < 0) return { ok: false, reason: 'not_a_test_chat' };
   if (String(b.contactId) !== String(c.clientContact)) return { ok: false, reason: 'not_this_client' };
@@ -266,7 +279,27 @@ function deskClientReply_(b, live) {
   if (approved && !stale) deskSendFinal_(c, live);
   deskLog_(c.id, answered, 'client reply', c.advisorContact, c.advisorName, c.client, c.clientContact, c.mode, '', '', 'WhatsApp + email',
     stale ? 'old version' : (approved ? 'approved' : 'change asked'), change.slice(0, 200));
-  return { ok: true, approved: approved && !stale, stale: stale };
+  return { ok: true, approved: approved && !stale, stale: stale, same: String(c.clientContact) === String(c.advisorContact) };
+}
+
+/* CHANGE BY TAPS (26 Dec 2026, Ricky): the client taps the part, sees what the draft shows, taps what they want instead,
+   and can add more before sending. Each part is kept on the case; client_reply sends them all to the agent in one notice. */
+function deskChange_(b, live, action) {
+  var m = deskClean_(b[DESK.APPROVAL_FIELD]).match(/^(AD-[A-Za-z0-9]+)\.v(\d+)/);
+  var c = m ? deskLoadCase_(m[1]) : null;
+  if (!c) return { ok: false, reason: 'no_case' };
+  if (String(b.contactId) !== String(c.clientContact)) return { ok: false, reason: 'not_this_client' };
+  var part = deskClean_(b.advisor_change_part), f = (c.data && c.data.fields) || {};
+  var recs = [f['Advisors Recommendation'], f['Advisors Recommendation-0'], f['Advisors Recommendation-1']].filter(Boolean).join('; ');
+  var now = /income/i.test(part) ? (f['Monthly Income'] || 'not recorded') : /plan|premium|cover/i.test(part) ? (recs || 'no recommendation yet') : '';
+  if (action === 'change_part') {
+    deskRio_('put', '/contact/id:' + encodeURIComponent(b.contactId), { custom_fields: [{ name: 'advisor_now_shows', value: (now || '-').slice(0, 250) }] });
+    return { ok: true };
+  }
+  var ask = deskClean_(b.advisor_change_ask).slice(0, 300);
+  c.pendingChanges = (c.pendingChanges || []).concat([part + (now ? ' (draft shows: ' + now + ')' : '') + ': ' + (ask || 'no details given')]).slice(-8);
+  deskSaveCase_(c);
+  return { ok: true, count: c.pendingChanges.length };
 }
 
 /* The advisor taps "Client approved" after a client approves by email. */
@@ -649,13 +682,40 @@ function deskAdvisorEmail_(c, live) {
   ].join('');
 }
 
+/* CLIENT SUMMARY (26 Dec 2026, Ricky): a short read in the client's chat and email, from the same answers as the form.
+   No workings, no empty recommendation lines. Wording for real clients still needs Ricky's okay. */
+function deskClientSummary_(b) {
+  var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money);
+  var told = [
+    [you.household, you.age ? 'age ' + you.age : '', /^no/i.test(you.tobacco || '') ? 'non-smoker' : (you.tobacco ? 'smoker' : '')].filter(String).join(', '),
+    you.income ? 'Monthly income: ' + deskRange_(you.income) : '',
+    money['loans insured'] ? 'Loans insured: ' + money['loans insured'] : '',
+    money.budget ? 'Budget: ' + deskRange_(money.budget) + ' a month' : ''
+  ].filter(String);
+  var out = told.length ? ['👤 *What you told us*'].concat(told) : [];
+  [b.advisor_rec1, b.advisor_rec2, b.advisor_rec3].forEach(function (r) {
+    r = deskClean_(r); if (!r || r === '-') return;
+    var o = deskParse_(r), need = o.need || 'Recommendation';
+    var icon = /critical|illness/i.test(need) ? '❤️' : /accident|disab|income protect/i.test(need) ? '🩹' : /retire|pension|saving/i.test(need) ? '🏦' : /health|medical/i.test(need) ? '🏥' : '🛡️';
+    var prem = deskClean_(o.premium).replace(/\bMonthly\b/i, 'a month').replace(/\bAnnual(ly)?\b/i, 'a year');
+    out.push('', icon + ' *' + need + '*');
+    if (o.plan) out.push('📋 Plan: *' + o.plan.replace(/\s*\((critical illness|life|personal accident)\)\s*$/i, '') + '*');
+    if (o.cover) out.push('🛡️ Cover: *' + o.cover + '*');
+    if (prem) out.push('💰 Premium: *' + prem + '*');
+    if (o.reason) out.push('💬 Why your agent recommends it: ' + o.reason);
+  });
+  if (out.length) out.push('', 'Premiums are to be confirmed by Guardian, and all cover is subject to underwriting.');
+  return out.join('\n').slice(0, 1500);
+}
+
 function deskClientEmail_(c, live) {
   var first = String(c.client || '').trim().split(/\s+/)[0] || 'there';
   var agent = c.advisorName || 'your agent';
   return [
     live ? '' : '<p><b>TEST. This would go to the client. It came to the test address instead.</b></p>',
     '<p>Hi ' + deskEsc_(first) + ',</p>',
-    '<p>Your agent, ' + deskEsc_(agent) + ', would like you to look at your needs analysis. It is attached.</p>',
+    '<p>Your agent, ' + deskEsc_(agent) + ', would like you to look at your needs analysis. Here is a short summary; the attached Guardian fact find is the full record.</p>',
+    c.clientSummary ? '<p>' + deskEsc_(c.clientSummary).replace(/\*([^*]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>') + '</p>' : '',
     '<p>Please reply to approve it, or tell ' + deskEsc_(agent) + ' what to change. Once you approve, your forms will be prepared for you to sign by DocuSign.</p>',
     '<p>Ricky Rampersad Branch<br>Guardian Life of the Caribbean</p>'
   ].join('');
