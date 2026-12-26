@@ -64,6 +64,7 @@ exports.handler = async function (event) {
     const name = String(data.name || 'Fact-Find-draft.pdf').replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 90) || 'Fact-Find-draft.pdf';
     if (method === 'POST') {                                   // the script getting a ready copy for WhatsApp
       if (!store) return { statusCode: 503, headers: HEAD, body: '' };
+      await sweep(store);                                      // first remove any copy past its time
       try { await store.set(token, Buffer.from(bytes), { metadata: { name: name, left: SERVE_TIMES, until: Date.now() + SERVE_SECONDS * 1000 } }); }
       catch (e) { return { statusCode: 503, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'store: ' + String(e && e.message || e).slice(0, 200) }; }
       return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json' }, body: JSON.stringify({ ok: true, bytes: bytes.length }) };
@@ -78,6 +79,16 @@ function pdfResponse(buf, name, head) {
     headers: { ...HEAD, 'Cache-Control': 'no-store, no-transform', 'Content-Type': 'application/pdf', 'Content-Length': String(buf.length),
                'Content-Disposition': 'inline; filename="' + name + '"' }
   };
+}
+
+/* Deletes every ready copy whose time is up, so nothing outlives its few minutes even if nobody asks for it again. */
+async function sweep(store) {
+  try {
+    const { blobs } = await store.list();
+    for (const b of blobs || []) {
+      try { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.until > Date.now())) await store.delete(b.key); } catch (e) {}
+    }
+  } catch (e) {}
 }
 
 async function serveReady(store, token, method) {
