@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26e',
+  VERSION: '2026-12-26f',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -76,8 +76,9 @@ function deskPickup_(e) {
   deskLog_(item ? item.caseId : '', item ? item.version : '', 'pdf collected', '', '', '', '', '', '', '', item ? (item.via || '') : '',
     item ? 'ok' : 'refused', 'token ' + token.slice(0, 6) + '… ' + String(e.parameter.ua || '').slice(0, 80));
   if (!item || !item.data) return deskOut_({ ok: false });
-  var form = Utilities.base64Encode(DriveApp.getFileById(deskProp_('ADVISOR_DESK_FORM_ID') || DESK.FORM_ID).getBlob().getBytes());
-  return deskOut_({ ok: true, form: form, fields: item.data.fields, checks: item.data.checks, tag: item.data.tag, name: item.data.name });
+  var form = item.data.addendum ? '' : Utilities.base64Encode(DriveApp.getFileById(deskProp_('ADVISOR_DESK_FORM_ID') || DESK.FORM_ID).getBlob().getBytes());
+  return deskOut_({ ok: true, form: item.data.addendum ? 'x' : form, fields: item.data.fields || {}, checks: item.data.checks || [], tag: item.data.tag, name: item.data.name,
+    addendum: item.data.addendum || null, final: !!item.data.final });
 }
 
 /* ── respond.io ─────────────────────────────────────────────────────────────────────────────────── */
@@ -143,6 +144,7 @@ function deskPreview_(b, live) {
   var c = deskCase_(advisor, client);
   c.data = { fields: values.fields, checks: values.checks, tag: tag, name: deskFileName_(client, c.version) };
   c.missing = values.missing; c.summary = values.summary; c.status = 'previewed';
+  c.addendum = values.addendum.map(function (x) { return String(x).slice(0, 400); }).slice(0, 40);
   c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskAgentCode_(b);
   c.advisorEmail = deskClean_(b.advisorEmail); c.clientEmail = deskClean_(b.advisor_client_email);
   c.mode = deskClean_(b.advisor_ff_mode);
@@ -151,11 +153,19 @@ function deskPreview_(b, live) {
   var pdf = deskPdfBlob_(c, 'advisor email');                  // through the same one-time address, used here once
   var file = deskFolder_().createFile(pdf.copyBlob().setName(tag + c.data.name));   // private record copy, no sharing set
   var wa = deskSendPdf_(advisor, c, 'advisor chat');
+  /* ADVISOR-ONLY ADDENDUM (26 Dec 2026, Ricky): the agent and the agent's direct manager only. Built from c.addendum,
+     which no client path reads: the client's WhatsApp, the client's email and the DocuSign copy all use c.data. */
+  var add = deskAddendumData_(c), addPdf = null, waAdd = false;
+  try { addPdf = deskPdfBlobFrom_(add, c, 'advisor email addendum'); } catch (err) { Logger.log('addendum: %s', err); }
+  waAdd = deskSendPdfFrom_(advisor, add, c, 'advisor chat addendum');
   var to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO;
-  if (to) MailApp.sendEmail({ to: to, subject: tag + 'Fact find draft for ' + client, htmlBody: deskAdvisorEmail_(c, live),
-    attachments: [pdf], name: 'Insurance Advisor Desk' });
-  deskRioText_(advisor, wa ? '📎 The filled Guardian form is above. It is in your email too.'
-    : '⚠️ The form could not be added to this chat just now. It is in your email. Say *preview* to try again.');
+  var manager = deskManager_(c.advisorName);
+  if (to) MailApp.sendEmail({ to: to, subject: tag + 'Fact find draft for ' + client, htmlBody: deskAdvisorEmail_(c, live) +
+      (live ? '' : '<p style="color:#a00">TEST: in live use, the agent\'s direct manager (' + deskEsc_(manager) + ') would be copied on this email. Nobody was copied.</p>'),
+    attachments: addPdf ? [pdf, addPdf] : [pdf], name: 'Insurance Advisor Desk' });
+  deskRioText_(advisor, (wa ? '📎 The filled Guardian form is above. It is in your email too.'
+    : '⚠️ The form could not be added to this chat just now. It is in your email. Say *preview* to try again.') +
+    (waAdd ? '\n🔒 The advisor-only addendum (workings and what is still to collect) is above too. It is for you and your manager, never the client.' : ''));
   deskLog_(c.id, c.version, 'preview', advisor, c.advisorName, client, '', c.mode, c.missing.join('; '), file.getId(),
     (wa ? 'WhatsApp PDF; ' : '') + (to ? 'email ' + (live ? 'advisor' : 'test address') : ''), 'ok', '');
   return { ok: true, caseId: c.id, version: c.version, whatsappPdf: wa, emailed: !!to, missing: c.missing.length };
@@ -170,6 +180,13 @@ function deskSendClient_(b, live) {
   if (!c || !c.data) return { ok: false, reason: 'no_preview' };
   var via = /mail/i.test(deskClean_(b.via)) ? 'email' : 'whatsapp';
   var agent = c.advisorName || 'your agent';
+  /* Date of birth asked just before Submit when the form has none (26 Dec 2026). The ID number is left for DocuSign. */
+  var dob = deskClean_(b.advisor_client_dob).match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/);
+  if (dob && +dob[1] <= 31 && +dob[2] <= 12) {
+    c.data.fields['Date of Birth ddmmyyyy'] = ('0' + dob[1]).slice(-2) + '/' + ('0' + dob[2]).slice(-2) + '/' + dob[3];
+    c.missing = (c.missing || []).filter(function (x) { return !/^Date of birth/.test(x); });
+    c.addendum = (c.addendum || []).filter(function (x) { return !/^- Date of birth/.test(x); });
+  }
   if (via === 'whatsapp') {
     var phone = deskPhone_(b.advisor_client_phone);
     if (!phone) return { ok: false, reason: 'phone' };
@@ -234,8 +251,8 @@ function deskClientReply_(b, live) {
       '. Their answer was: ' + (approved ? 'Approve' : 'Ask for a change' + (change ? ' ("' + change + '")' : '')) + '. Send version ' + c.version + ' for a fresh approval.';
   } else if (approved) {
     c.status = 'approved'; c.approvedAt = Date.now();
-    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\n\nNext: download the typed form and send it to ' +
-      c.client + ' through DocuSign to sign. Use this one typed form only. If anything changes now, it needs a fresh approval.';
+    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\n\nNext: the typed form for DocuSign, with no draft marks, comes to you here and by email. Send that one form to ' +
+      c.client + ' through DocuSign to sign. If anything changes now, it needs a fresh approval.';
   } else {
     c.status = 'change asked'; c.change = change;
     text = '✏️ ' + (live ? '' : 'TEST. ') + c.client + ' asked for a change to version ' + c.version + ':\n"' + (change || 'no details given') +
@@ -246,6 +263,7 @@ function deskClientReply_(b, live) {
   var to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO;
   if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + (stale ? 'Older version answered: fact find for ' : approved ? 'Approved: fact find for ' : 'Change asked: fact find for ') + c.client,
     htmlBody: '<p>' + deskEsc_(text).replace(/\n/g, '<br>') + '</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>', name: 'Insurance Advisor Desk' });
+  if (approved && !stale) deskSendFinal_(c, live);
   deskLog_(c.id, answered, 'client reply', c.advisorContact, c.advisorName, c.client, c.clientContact, c.mode, '', '', 'WhatsApp + email',
     stale ? 'old version' : (approved ? 'approved' : 'change asked'), change.slice(0, 200));
   return { ok: true, approved: approved && !stale, stale: stale };
@@ -256,6 +274,7 @@ function deskAgentApproved_(b, live) {
   var c = deskCurrentCase_(deskClean_(b.contactId));
   if (!c) return { ok: false, reason: 'no_case' };
   c.status = 'approved'; c.approvedAt = Date.now(); c.approvedBy = 'advisor (client approved by email)'; deskSaveCase_(c);
+  deskSendFinal_(c, live);
   deskLog_(c.id, c.version, 'advisor marked approved', c.advisorContact, c.advisorName, c.client, '', c.mode, '', '', '', 'approved', 'by email');
   return { ok: true, caseId: c.id, version: c.version };
 }
@@ -276,6 +295,10 @@ function deskNum_(t) {                           // "$50k" 50000, "$1.99M" 19900
   var m = String(t).replace(/,/g, '').match(/\$?\s*(\d+(?:\.\d+)?)\s*([kKmM])?/); if (!m) return null;
   return +m[1] * (/k/i.test(m[2] || '') ? 1e3 : /m/i.test(m[2] || '') ? 1e6 : 1);
 }
+function deskRange_(t, v) {                     // the range as tapped, e.g. "$15,000 to $24,999"; else the single figure
+  var r = deskClean_(t).replace(/\(?\bband\b\)?/gi, '').replace(/\s+/g, ' ').trim();
+  return /\$|\d/.test(r) && /\bto\b|under|or more|over|less than/i.test(r) ? r : (v != null ? deskMoney_(v) : '');
+}
 function deskBand_(t) {                          // a band's working value: middle, half of "under", floor of "or more"
   t = String(t || ''); if (!t || /^(none|no|-|not asked|not sure)/i.test(t)) return /^none/i.test(t) ? 0 : null;
   var nums = (t.replace(/,/g, '').match(/\$?\s*\d+(?:\.\d+)?\s*[kKmM]?/g) || []).map(deskNum_).filter(function (x) { return x != null; });
@@ -293,41 +316,49 @@ function deskSaveFor_(fund, years, rate) {       // monthly saving at the start 
 /* AGENT NUMBER (26 Dec 2026): the form's Agent # box. Taken from what the desk was sent, else from the FactFind360 agent
    list (codes and names only, copied from ffproject.html AGENT_ROSTER). Blank and listed as missing when neither has it. */
 var DESK_AGENTS = {
-  'ricky rampersad': 'A00427',
-  'narissa mohammed': 'A01066',
-  'kerwyn ramroach': 'A01363',
-  'premchand dookran': 'A03522',
-  'akaash kalladeen': 'A06869',
-  'joy barbara sammah': 'A07347',
-  'faizal mohammed': 'A07350',
-  'meera persad khan': 'A08413',
-  'petra chadee': 'A09088',
-  'gary sookdeo': 'A09281',
-  'randolph gonzales': 'A09311',
-  'neil ramnanan': 'A10024',
-  'dhalina heeraman': 'A10338',
-  'varun seegolam': 'A10428',
-  'anthony simmons': 'A10934',
-  'darryl manick': 'A11238',
-  'tricia baksh': 'A11801',
-  'malcolm sooknanan': 'A12001',
-  'chris badaloo': 'A12173',
-  'fawwaz mohamed': 'A12397',
-  'stephanie rajkumar': 'A12408',
-  'john boodhoo': 'A12530',
-  'jamil khan': 'A12663',
-  'crystal fraser': 'A13063',
-  'alyssa joseph': 'A13088',
-  'naila samuel': 'A13617',
-  'daniel bhagwandas': 'A13682',
-  'felicia rampersad': 'A13710',
-  'rajiv soodoo': 'A14158'
+  'ricky rampersad': { code: 'A00427', mgr: 'ricky' },
+  'narissa mohammed': { code: 'A01066', mgr: 'ricky' },
+  'kerwyn ramroach': { code: 'A01363', mgr: 'kerwyn' },
+  'premchand dookran': { code: 'A03522', mgr: 'ricky' },
+  'akaash kalladeen': { code: 'A06869', mgr: 'akaash' },
+  'joy barbara sammah': { code: 'A07347', mgr: 'ricky' },
+  'faizal mohammed': { code: 'A07350', mgr: 'ricky' },
+  'meera persad khan': { code: 'A08413', mgr: 'ricky' },
+  'petra chadee': { code: 'A09088', mgr: 'ricky' },
+  'gary sookdeo': { code: 'A09281', mgr: 'gary' },
+  'randolph gonzales': { code: 'A09311', mgr: 'ricky' },
+  'neil ramnanan': { code: 'A10024', mgr: 'ricky' },
+  'dhalina heeraman': { code: 'A10338', mgr: 'kerwyn' },
+  'varun seegolam': { code: 'A10428', mgr: 'ricky' },
+  'anthony simmons': { code: 'A10934', mgr: 'kerwyn' },
+  'darryl manick': { code: 'A11238', mgr: 'akaash' },
+  'tricia baksh': { code: 'A11801', mgr: 'gary' },
+  'malcolm sooknanan': { code: 'A12001', mgr: 'akaash' },
+  'chris badaloo': { code: 'A12173', mgr: 'gary' },
+  'fawwaz mohamed': { code: 'A12397', mgr: 'akaash' },
+  'stephanie rajkumar': { code: 'A12408', mgr: 'akaash' },
+  'john boodhoo': { code: 'A12530', mgr: 'gary' },
+  'jamil khan': { code: 'A12663', mgr: 'ricky' },
+  'crystal fraser': { code: 'A13063', mgr: 'kerwyn' },
+  'alyssa joseph': { code: 'A13088', mgr: 'gary' },
+  'naila samuel': { code: 'A13617', mgr: 'gary' },
+  'daniel bhagwandas': { code: 'A13682', mgr: 'akaash' },
+  'felicia rampersad': { code: 'A13710', mgr: 'ricky' },
+  'rajiv soodoo': { code: 'A14158', mgr: 'akaash' }
 };
+var DESK_MANAGERS = { ricky: 'Ricky Rampersad', akaash: 'Akaash Kalladeen', kerwyn: 'Kerwyn Ramroach (left the branch, Sept 2026)', gary: 'Gary Sookdeo' };
 function deskAgentCode_(b) {
   var given = deskClean_(b.advisorCode);
   if (/^[A-Z]\d{4,6}$/i.test(given)) return given.toUpperCase();
   var name = deskClean_(b.advisorName).toLowerCase().replace(/\s+/g, ' ').trim();
-  return DESK_AGENTS[name] || '';
+  return (DESK_AGENTS[name] || {}).code || '';
+}
+/* The agent's direct manager, from the same list, for the copy on the advisor's email. */
+function deskManager_(advisorName) {
+  var a = DESK_AGENTS[deskClean_(advisorName).toLowerCase().replace(/\s+/g, ' ').trim()];
+  if (!a) return 'not found (agent not in the FactFind360 agent list)';
+  if (!DESK_MANAGERS[a.mgr]) return 'not found (manager "' + a.mgr + '" not on file)';
+  return DESK_MANAGERS[a.mgr];
 }
 
 function deskFormValues_(b) {
@@ -358,7 +389,7 @@ function deskFormValues_(b) {
   if (!agentCode) missing.push('Agent number (advisor not found in the FactFind360 agent list)');
   /* page 2 */
   f['Full Name'] = client; f['Email Address'] = deskClean_(b.advisor_client_email);
-  if (income != null) f['Monthly Income'] = deskMoney_(income) + ' (band ' + (you.income || '') + ')';
+  if (income != null) f['Monthly Income'] = deskRange_(you.income, income);
   f['Current Occupation'] = [you['job type'], (you.employment || '').toLowerCase()].filter(String).join(', ');
   var ms = String(you.marital || '');
   checks.push(/married/i.test(ms) ? 'CheckBox3' : /divorc/i.test(ms) ? 'CheckBox4' : /widow/i.test(ms) ? 'CheckBox6' : /separat/i.test(ms) ? 'CheckBox7' : 'CheckBox2');
@@ -376,16 +407,19 @@ function deskFormValues_(b) {
     if (o.mode) f['Mode' + sfx] = o.mode;
   });
   /* page 3 */
-  if (income != null) f['house 15'] = deskMoney_(income) + ' (band)';
-  if (expenses != null) f['House 16'] = deskMoney_(expenses) + ' (band)';
-  if (income != null && expenses != null) f['House 17'] = deskMoney_(income - expenses) + ' surplus';
+  if (income != null) f['house 15'] = deskRange_(you.income, income);
+  if (expenses != null) f['House 16'] = deskRange_(money.expenses, expenses);
+  if (income != null && expenses != null) {
+    if (deskClean_(you.income) && deskClean_(you.income) === deskClean_(money.expenses)) notes.push('Surplus left blank on the form: income and expenses were tapped in the same range (' + deskClean_(you.income) + ').');
+    else f['House 17'] = 'About ' + deskMoney_(income - expenses) + (income >= expenses ? ' surplus' : ' shortfall');
+  }
   if (budget != null) f['House 19'] = deskMoney_(budget * 12) + ' (' + deskMoney_(budget) + ' a month)';
-  if (mort) f['House 8'] = deskMoney_(mort) + ' (band)';
-  if (loans) f['House 9'] = deskMoney_(loans) + ' (band)';
+  if (mort) f['House 8'] = deskRange_(money.mortgage, mort);
+  if (loans) f['House 9'] = deskRange_(money['other loans'], loans);
   if (mort || loans) f['House 12'] = deskMoney_(mort + loans) + (insured ? ' (all insured at death)' : '');
   if (!quick) {
     var hv = deskBand_(ex.homev), cash = deskBand_(ex.cash), inv = deskBand_(ex.invest);
-    if (hv) f['House 1'] = deskMoney_(hv) + ' (band)'; if (cash != null) f['House 4'] = deskMoney_(cash) + ' (band)'; if (inv) f['House 6'] = deskMoney_(inv) + ' (band)';
+    if (hv) f['House 1'] = deskRange_(ex.homev, hv); if (cash != null) f['House 4'] = deskRange_(ex.cash, cash); if (inv) f['House 6'] = deskRange_(ex.invest, inv);
     checks.push('CheckBox76');
     checks.push(/^none/i.test(ex.plans || 'None') ? 'CheckBox70' : 'CheckBox71');
   } else missing.push('Assets (home, cash, investments)');
@@ -455,7 +489,7 @@ function deskFormValues_(b) {
   if (/under 3/i.test(money['emergency fund'] || '') && expenses) rows.push(['Emergency fund', '3 months of expenses', deskMoney_(expenses * 3), '12 months']);
   rows.slice(0, 6).forEach(function (r, i) { var s = i ? '-' + (i - 1) : ''; f['Need' + s] = r[0]; f['Description' + s] = r[1]; f['Value' + s] = r[2]; f['Timeframe' + s] = r[3]; });
   if (/^yes/i.test(ex.medical || '')) f['Medical Condition'] = 'Yes: advisor records details in person';
-  else if (quick) { f['Medical Condition'] = 'Not asked on WhatsApp; advisor records in person'; missing.push('Medical history'); }
+  else if (quick) missing.push('Medical history (not asked on WhatsApp; record it in person)');
 
   /* page 5: recommendations exactly as the advisor picked them */
   var recNo = 0;
@@ -473,15 +507,17 @@ function deskFormValues_(b) {
   checks.push(/^yes/i.test(money.replacing || '') ? 'CheckBox40' : 'CheckBox41');
   checks.push('Iwe wish to disclose all information requested in');
 
-  missing = ['Date of birth', 'ID number', 'Address', 'Beneficiaries'].concat(missing);
+  missing = ['Date of birth', 'ID number (the client enters it at DocuSign, never in WhatsApp)', 'Address', 'Beneficiaries'].concat(missing);
   var who = [you.household, you.age ? 'age band ' + you.age : '', (you.sex || '').toLowerCase(), you.tobacco ? (/^no/i.test(you.tobacco) ? 'non-smoker' : 'smoker') : '', (you['job type'] || '').toLowerCase()].filter(String).join(', ');
   var lines = [
-    'Draft from the Insurance Advisor Desk, from the advisor\'s tapped answers on ' + Utilities.formatDate(new Date(), DESK.TZ, 'd MMM yyyy') + ' (' + (quick ? 'quick review' : 'full fact find') + '). All figures are band values for the advisor to confirm.',
+    'Draft from the Insurance Advisor Desk, from the advisor\'s tapped answers on ' + Utilities.formatDate(new Date(), DESK.TZ, 'd MMM yyyy') + ' (' + (quick ? 'quick review' : 'full fact find') + '). Ranges are as tapped; single figures (needs, surplus, retirement) use the middle of each range, for the advisor to confirm.',
     who + '. Income about ' + deskMoney_(income) + ' a month; expenses about ' + deskMoney_(expenses) + (budget ? '; budget ' + deskMoney_(budget) + ' a month' : '') + '.',
     'Life: ' + (insured && (mort || loans) ? 'loans of about ' + deskMoney_(mort + loans) + ' are insured at death' : 'debts of ' + deskMoney_(mort + loans)) + (dependants ? ', ' + years + ' years of expenses for dependants' : ' and there are no dependants') +
       ', plus final expenses: need ' + deskMoney_(need) + ', less cover of ' + deskMoney_(activeCover) + ', rounded to ' + deskMoney_(insNeed) + '.'
   ].concat(retLines, notes, ['Premiums are as quoted by the advisor from Guardian and are subject to underwriting.']);
-  f['Textfield-14'] = lines.join('\n').slice(0, 1500);
+  /* The Notes box on page 5 stays empty on every copy a client can receive: the workings go in the advisor-only addendum. */
+  var addendum = ['# Client: ' + (client || 'not named'), 'Agent: ' + deskClean_(b.advisorName) + (agentCode ? ' (' + agentCode + ')' : ''), '',
+    '# How the figures were worked out'].concat(lines, ['', '# Still to collect before signing'], missing.map(function (x) { return '- ' + x; }));
   var summary = [
     client + ': ' + who + '.',
     'Income ' + deskMoney_(income) + ' a month, expenses ' + deskMoney_(expenses) + '.',
@@ -489,33 +525,35 @@ function deskFormValues_(b) {
     fund ? 'Retirement at ' + retAge + ': fund ' + deskMoney_(fundGap) + ', saving ' + deskMoney_(s5) + ' a month at 5%.' : '',
     recNo ? 'Recommended: ' + [f['Advisors Recommendation'], f['Advisors Recommendation-0'], f['Advisors Recommendation-1']].filter(Boolean).join('; ') + '.' : 'No recommendation picked yet.'
   ].concat(notes).filter(String).join('\n');
-  return { fields: f, checks: checks, missing: missing, summary: summary };
+  return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum };
 }
 
 /* ── the PDF through the one-time address ───────────────────────────────────────────────────────── */
 
-function deskToken_(c, via) {
+function deskToken_(c, via, data) {
   var token = (Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
   var secs = Math.max(30, Math.min(3600, +deskProp_('ADVISOR_DESK_PDF_SECONDS') || DESK.PDF_SECONDS));
   var left = via.indexOf('chat') > -1 ? Math.max(1, Math.min(5, +deskProp_('ADVISOR_DESK_PDF_PICKUPS') || DESK.PDF_PICKUPS)) : 1;
   CacheService.getScriptCache().put('deskpdf_' + token, JSON.stringify({
-    caseId: c.id, version: c.version, via: via, left: left, until: Date.now() + secs * 1000, data: c.data
+    caseId: c.id, version: c.version, via: via, left: left, until: Date.now() + secs * 1000, data: data || c.data
   }), secs);
   return token;
 }
-function deskPdfUrl_(token, c) { return (deskProp_('ADVISOR_DESK_PDF_BASE') || DESK.PDF_BASE) + token + '/' + encodeURIComponent(c.data.name); }
+function deskPdfUrl_(token, c, data) { return (deskProp_('ADVISOR_DESK_PDF_BASE') || DESK.PDF_BASE) + token + '/' + encodeURIComponent((data || c.data).name); }
 
-function deskPdfBlob_(c, via) {
-  var res = UrlFetchApp.fetch(deskPdfUrl_(deskToken_(c, via), c), { muteHttpExceptions: true, followRedirects: true });
+function deskPdfBlob_(c, via) { return deskPdfBlobFrom_(c.data, c, via); }
+function deskPdfBlobFrom_(data, c, via) {
+  var res = UrlFetchApp.fetch(deskPdfUrl_(deskToken_(c, via, data), c, data), { muteHttpExceptions: true, followRedirects: true });
   var type = String(res.getHeaders()['Content-Type'] || res.getHeaders()['content-type'] || '');
   if (res.getResponseCode() !== 200 || type.indexOf('pdf') < 0) throw new Error('The form could not be filled (' + res.getResponseCode() + ').');
-  return res.getBlob().setName(c.data.tag + c.data.name);
+  return res.getBlob().setName(data.tag + data.name);
 }
 
-function deskSendPdf_(contactId, c, via) {
+function deskSendPdf_(contactId, c, via) { return deskSendPdfFrom_(contactId, c.data, c, via); }
+function deskSendPdfFrom_(contactId, data, c, via) {
   /* WhatsApp checks the address before it collects the file and gives up on a slow answer, so the site first
      makes a ready copy (POST to the same one-time address); WhatsApp's requests are then answered at once. */
-  var url = deskPdfUrl_(deskToken_(c, via), c);
+  var url = deskPdfUrl_(deskToken_(c, via, data), c, data);
   var ready = UrlFetchApp.fetch(url, { method: 'post', muteHttpExceptions: true });
   if (ready.getResponseCode() !== 200) Logger.log('desk-pdf ready copy: %s', ready.getResponseCode());
   for (var i = 0; i < 2; i++) {
@@ -525,6 +563,26 @@ function deskSendPdf_(contactId, c, via) {
     Utilities.sleep(3000);
   }
   return false;
+}
+
+function deskAddendumData_(c) {
+  return { addendum: c.addendum || ['No notes for this case.'], tag: c.data.tag, name: c.data.name.replace(/^Fact-Find-draft-/, 'Advisor-addendum-') };
+}
+/* The copy for DocuSign: the same answers, no draft marks. Made only after the client approves. */
+function deskFinalData_(c) {
+  return { fields: c.data.fields, checks: c.data.checks, tag: c.data.tag, final: true, name: c.data.name.replace(/^Fact-Find-draft-/, 'Fact-Find-for-DocuSign-') };
+}
+function deskSendFinal_(c, live) {
+  var fin = deskFinalData_(c), to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO, ok = false;
+  try {
+    var pdf = deskPdfBlobFrom_(fin, c, 'advisor email final');
+    if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + 'Approved: fact find for DocuSign, ' + c.client,
+      htmlBody: '<p>' + deskEsc_(c.client) + ' approved version ' + c.version + '. The typed Guardian fact find for DocuSign is attached, with no draft marks.</p>' +
+        '<p>Send this one form to ' + deskEsc_(c.client) + ' through DocuSign. If anything changes now, it needs a fresh approval.</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>',
+      attachments: [pdf], name: 'Insurance Advisor Desk' });
+    ok = deskSendPdfFrom_(c.advisorContact, fin, c, 'advisor chat final');
+  } catch (err) { Logger.log('final copy: %s', err); }
+  return ok;
 }
 
 function deskFileName_(client, version) {
