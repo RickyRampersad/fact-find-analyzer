@@ -729,7 +729,7 @@ function deskAdvisorEmail_(c, live) {
     '<p>Here is the fact find draft for ' + deskEsc_(c.client) + ' (version ' + c.version + '), filled on the Guardian form and attached as a PDF.</p>',
     '<p>' + deskEsc_(c.summary).replace(/\n/g, '<br>') + '</p>',
     c.missing && c.missing.length ? '<p>Still to fill in: ' + deskEsc_(c.missing.join(', ')) + '.</p>' : '',
-    '<p>It has not gone to your client yet. On the desk, tap Submit to client and choose WhatsApp or email. Once your client approves, download the typed form and send it through DocuSign to sign. Use this one typed form only.</p>',
+    '<p>It has not gone to your client yet. On the desk, tap Submit to client and choose WhatsApp or email. Once your client approves, your direct manager checks it, and then the typed form for DocuSign comes to you.</p>',
     '<p>Insurance Advisor Desk<br>Ricky Rampersad Branch, Guardian Life of the Caribbean</p>'
   ].join('');
 }
