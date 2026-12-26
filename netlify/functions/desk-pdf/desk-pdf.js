@@ -64,7 +64,8 @@ exports.handler = async function (event) {
     const name = String(data.name || 'Fact-Find-draft.pdf').replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 90) || 'Fact-Find-draft.pdf';
     if (method === 'POST') {                                   // the script getting a ready copy for WhatsApp
       if (!store) return { statusCode: 503, headers: HEAD, body: '' };
-      await store.set(token, Buffer.from(bytes), { metadata: { name: name, left: SERVE_TIMES, until: Date.now() + SERVE_SECONDS * 1000 } });
+      try { await store.set(token, Buffer.from(bytes), { metadata: { name: name, left: SERVE_TIMES, until: Date.now() + SERVE_SECONDS * 1000 } }); }
+      catch (e) { return { statusCode: 503, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'store: ' + String(e && e.message || e).slice(0, 200) }; }
       return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json' }, body: JSON.stringify({ ok: true, bytes: bytes.length }) };
     }
     return pdfResponse(Buffer.from(bytes), name);
