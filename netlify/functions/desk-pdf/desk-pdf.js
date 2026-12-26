@@ -134,7 +134,14 @@ async function deskFill(data) {
       f.updateAppearances(font);
     } catch (e) {}
   }
-  for (const name of (data.checks || [])) { try { form.getCheckBox(String(name)).check(); } catch (e) {} }
+  for (const name of (data.checks || [])) {
+    try {
+      const cb = form.getCheckBox(String(name));
+      for (const w of cb.acroField.getWidgets()) w.setDefaultAppearance('/ZaDb 0 Tf ' + INK);   // the tick in the same blue
+      cb.check();
+      cb.updateAppearances();
+    } catch (e) { try { form.getCheckBox(String(name)).check(); } catch (e2) {} }
+  }
   const tag = String(data.tag || '');
   for (const p of doc.getPages()) {
     const w = p.getWidth(), h = p.getHeight();
