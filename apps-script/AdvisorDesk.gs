@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26k',
+  VERSION: '2026-12-26l',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -129,7 +129,7 @@ function deskWebhook_(e) {
     }
     if (action === 'agent_approved') {
       var ar = deskAgentApproved_(b, live);
-      deskRioText_(contact, ar.ok ? '✅ Marked as approved by your client (version ' + ar.version + ').\n\nNext: download the typed form and send it to your client through DocuSign to sign. Use this one typed form only.'
+      deskRioText_(contact, ar.ok ? '✅ Marked as approved by your client (version ' + ar.version + ').\n\nNext: your direct manager checks it. The typed form for DocuSign comes to you once your manager approves.'
                                   : 'I could not find a draft to mark as approved. Say *preview* first.');
       return deskOut_(ar);
     }
@@ -282,8 +282,7 @@ function deskClientReply_(b, live) {
     c.status = 'approved'; c.approvedAt = Date.now();
     c.approvedOn = Utilities.formatDate(new Date(c.approvedAt), 'America/Port_of_Spain', 'd MMM yyyy, h:mm a');
     c.approvedVersion = c.version;
-    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\nCase ' + c.id + ', approved ' + c.approvedOn + '.\n\nNext: the typed form for DocuSign, with no draft marks, comes to you here and by email. Send that one form to ' +
-      c.client + ' through DocuSign to sign. If anything changes now, it needs a fresh approval.';
+    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\nCase ' + c.id + ', approved ' + c.approvedOn + '.\n\nNext: your direct manager checks it. The typed form for DocuSign comes to you once your manager approves. If anything changes now, it needs a fresh approval.';
   } else {
     c.status = 'change asked'; c.change = change;
     /* CHANGE LOOP (26 Dec 2026, Ricky): keep what the client saw, so the next version can say what changed. */
@@ -299,7 +298,8 @@ function deskClientReply_(b, live) {
   var to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO;
   if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + (stale ? 'Older version answered: fact find for ' : approved ? 'Approved: fact find for ' : 'Change asked: fact find for ') + c.client,
     htmlBody: '<p>' + deskEsc_(text).replace(/\n/g, '<br>') + '</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>', name: 'Insurance Advisor Desk' });
-  if (approved && !stale) deskSendFinal_(c, live);
+  /* ORDER (26 Dec 2026, Ricky): client, then direct manager, then DocuSign. The typed form is held until the manager step. */
+  if (approved && !stale) { c.docusignHeld = true; deskSaveCase_(c); }
   /* A clear thank-you for the client (26 Dec 2026, Ricky): only after the approval is saved and the agent has it. The workflow then asks the rating. */
   if (approved && !stale) try {
     var first = String(c.client || '').trim().split(/\s+/)[0];
@@ -358,8 +358,8 @@ function deskChange_(b, live, action) {
 function deskAgentApproved_(b, live) {
   var c = deskCurrentCase_(deskClean_(b.contactId));
   if (!c) return { ok: false, reason: 'no_case' };
-  c.status = 'approved'; c.approvedAt = Date.now(); c.approvedBy = 'advisor (client approved by email)'; deskSaveCase_(c);
-  deskSendFinal_(c, live);
+  c.status = 'approved'; c.approvedAt = Date.now(); c.approvedBy = 'advisor (client approved by email)';
+  c.approvedOn = Utilities.formatDate(new Date(c.approvedAt), 'America/Port_of_Spain', 'd MMM yyyy, h:mm a'); c.docusignHeld = true; deskSaveCase_(c);
   deskLog_(c.id, c.version, 'advisor marked approved', c.advisorContact, c.advisorName, c.client, '', c.mode, '', '', '', 'approved', 'by email');
   return { ok: true, caseId: c.id, version: c.version };
 }
