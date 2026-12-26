@@ -28,7 +28,7 @@ const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6
 const NAVY = rgb(0, 0.16, 0.45);
 /* Typed answers (26 Dec 2026, Ricky): dark blue, so they stand apart from the printed black and still read in black and white,
    and lined up on the left of each box. */
-const INK = '0 0.16 0.45 rg';
+const INK = '0.122 0.31 0.847 rg';   // royal blue #1F4FD8, like a blue pen (Ricky, 26 Dec: "a lot more brighter")
 const HEAD = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 
 function notFound() { return { statusCode: 404, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'Not found' }; }
@@ -106,7 +106,40 @@ async function serveReady(store, token, method) {
   return pdfResponse(buf, meta.name || 'Fact-Find-draft.pdf', method === 'HEAD');
 }
 
+/* ADVISOR-ONLY ADDENDUM (26 Dec 2026, Ricky): the desk's working notes, figures explained and what is still to collect.
+   For the agent and the agent's direct manager only; the script never puts it in anything sent to a client. */
+async function deskAddendum(data) {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const W = 612, H = 792, M = 50, size = 10, lead = 14;
+  let page = doc.addPage([W, H]), y = H - M;
+  const line = (text, f, sz, color) => {
+    if (y < M + 30) { page = doc.addPage([W, H]); y = H - M; }
+    page.drawText(text, { x: M, y, size: sz, font: f, color: color || rgb(0.1, 0.1, 0.1) }); y -= sz + 4;
+  };
+  const wrap = (text, f, sz) => {
+    const out = []; let cur = '';
+    for (const word of String(text).split(/\s+/)) {
+      const t = cur ? cur + ' ' + word : word;
+      if (f.widthOfTextAtSize(t, sz) > W - 2 * M && cur) { out.push(cur); cur = word; } else cur = t;
+    }
+    if (cur) out.push(cur); return out;
+  };
+  line(String(data.tag || '') + 'ADVISOR-ONLY ADDENDUM', bold, 14, NAVY);
+  line('For the agent and the agent\'s direct manager. Never sent to the client or attached to the DocuSign copy.', font, 8.5, rgb(0.7, 0.1, 0.1));
+  y -= 6;
+  for (const block of (data.addendum || [])) {
+    const text = String(block || '').replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022]/g, '');
+    if (!text.trim()) { y -= 6; continue; }
+    const head = /^#\s*/.test(text);
+    for (const ln of wrap(text.replace(/^#\s*/, ''), head ? bold : font, head ? 11 : size)) line(ln, head ? bold : font, head ? 11 : size, head ? NAVY : null);
+    y -= head ? 2 : 3;
+  }
+  return doc.save();
+}
+
 async function deskFill(data) {
+  if (data.addendum) return deskAddendum(data);
   const doc = await PDFDocument.load(Buffer.from(data.form, 'base64'));
   const form = doc.getForm();
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -134,8 +167,21 @@ async function deskFill(data) {
       f.updateAppearances(font);
     } catch (e) {}
   }
-  for (const name of (data.checks || [])) { try { form.getCheckBox(String(name)).check(); } catch (e) {} }
+  for (const name of (data.checks || [])) {
+    try {
+      const cb = form.getCheckBox(String(name));
+      for (const w of cb.acroField.getWidgets()) w.setDefaultAppearance('/ZaDb 0 Tf ' + INK);   // the tick in the same blue
+      cb.check();
+      cb.updateAppearances();
+    } catch (e) { try { form.getCheckBox(String(name)).check(); } catch (e2) {} }
+  }
   const tag = String(data.tag || '');
+  if (data.final) {
+    /* the copy for DocuSign, made only after the client approves: no draft marks (a TEST copy says so, small, at the foot) */
+    if (tag) for (const p of doc.getPages()) p.drawText('TEST COPY: not for a real client.', { x: 30, y: 10, size: 6.5, font, color: rgb(0.7, 0.1, 0.1) });
+    form.flatten();
+    return doc.save();
+  }
   for (const p of doc.getPages()) {
     const w = p.getWidth(), h = p.getHeight();
     p.drawText(tag + 'DRAFT PREVIEW', { x: w / 2 - 170, y: h / 2 - 60, size: 44, font, color: rgb(0.85, 0.15, 0.15), opacity: 0.16, rotate: degrees(35) });
