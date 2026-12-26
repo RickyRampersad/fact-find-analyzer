@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26i',
+  VERSION: '2026-12-26j',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -110,6 +110,7 @@ function deskWebhook_(e) {
     }
     if (action === 'client_reply') return deskOut_(deskClientReply_(b, live));
     if (action === 'change_part' || action === 'change_add') return deskOut_(deskChange_(b, live, action));
+    if (action === 'client_rating') return deskOut_(deskClientRating_(b, live));
     if (action === 'check_phone') {
       /* The client's WhatsApp number (26 Dec 2026, Ricky): seven digits, 868 added quietly; dashes, spaces, +1 or 868 typed anyway
          are fine when seven digits are left. A good number is written back as "868 678 1234" for the confirmation. */
@@ -268,8 +269,11 @@ function deskClientReply_(b, live) {
     text = (live ? '' : 'TEST. ') + c.client + ' answered on version ' + answered + ', but you have since made version ' + c.version +
       '. Their answer was: ' + (approved ? 'Approve' : 'Ask for a change' + (change ? ' ("' + change + '")' : '')) + '. Send version ' + c.version + ' for a fresh approval.';
   } else if (approved) {
+    /* Kept on every approved fact find (26 Dec 2026, Ricky): case number, client, agent and approval date. */
     c.status = 'approved'; c.approvedAt = Date.now();
-    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\n\nNext: the typed form for DocuSign, with no draft marks, comes to you here and by email. Send that one form to ' +
+    c.approvedOn = Utilities.formatDate(new Date(c.approvedAt), 'America/Port_of_Spain', 'd MMM yyyy, h:mm a');
+    c.approvedVersion = c.version;
+    text = '✅ ' + (live ? '' : 'TEST. ') + c.client + ' approved the fact find draft (version ' + c.version + ').\nCase ' + c.id + ', approved ' + c.approvedOn + '.\n\nNext: the typed form for DocuSign, with no draft marks, comes to you here and by email. Send that one form to ' +
       c.client + ' through DocuSign to sign. If anything changes now, it needs a fresh approval.';
   } else {
     c.status = 'change asked'; c.change = change;
@@ -287,9 +291,38 @@ function deskClientReply_(b, live) {
   if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + (stale ? 'Older version answered: fact find for ' : approved ? 'Approved: fact find for ' : 'Change asked: fact find for ') + c.client,
     htmlBody: '<p>' + deskEsc_(text).replace(/\n/g, '<br>') + '</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>', name: 'Insurance Advisor Desk' });
   if (approved && !stale) deskSendFinal_(c, live);
+  /* A clear thank-you for the client (26 Dec 2026, Ricky): only after the approval is saved and the agent has it. The workflow then asks the rating. */
+  if (approved && !stale) try {
+    var first = String(c.client || '').trim().split(/\s+/)[0];
+    deskRioText_(c.clientContact, '🎉 *Thank you' + (first ? ', ' + first : '') + '!* Your fact find is approved.\n\n' +
+      '🔎 Our branch will now do a final review.\n✍ Then look out for an email from DocuSign to sign digitally.\n📁 Your signed copy completes our audit record.');
+  } catch (x) {}
   deskLog_(c.id, answered, 'client reply', c.advisorContact, c.advisorName, c.client, c.clientContact, c.mode, '', '', 'WhatsApp + email',
     stale ? 'old version' : (approved ? 'approved' : 'change asked'), change.slice(0, 200));
   return { ok: true, approved: approved && !stale, stale: stale, same: String(c.clientContact) === String(c.advisorContact) };
+}
+
+/* CLIENT RATING (26 Dec 2026, Ricky): "How has the process been so far?" Excellent / Good / Could be better, kept with the case
+   and the agent, apart from the HELP 868 star rating. "Could be better" goes to the agent, their direct manager and Ricky.
+   While testing, and until Ricky has checked the agent and manager list, it goes to Ricky only. */
+function deskClientRating_(b, live) {
+  var m = deskClean_(b[DESK.APPROVAL_FIELD]).match(/^(AD-[A-Za-z0-9]+)\.v(\d+)/);
+  var c = m ? deskLoadCase_(m[1]) : null;
+  if (!c) return { ok: false, reason: 'no_case' };
+  if (String(b.contactId) !== String(c.clientContact)) return { ok: false, reason: 'not_this_client' };
+  var r = deskClean_(b.rating), rating = /could/i.test(r) ? 'Could be better' : /excellent/i.test(r) ? 'Excellent' : /good/i.test(r) ? 'Good' : '';
+  if (!rating) return { ok: false, reason: 'no_rating' };
+  c.rating = rating; c.ratedAt = Date.now(); c.ratedVersion = c.version;
+  deskSaveCase_(c);
+  deskLog_(c.id, c.version, 'client rating', c.advisorContact, c.advisorName, c.client, c.clientContact, c.mode, '', '', '', rating, '');
+  if (rating === 'Could be better') {
+    var note = '⚠️ ' + (live ? '' : 'TEST. ') + c.client + ' rated the fact find process *Could be better*.\nCase ' + c.id + ', agent ' + (c.advisorName || 'not named') +
+      (c.approvedOn ? ', approved ' + c.approvedOn : '') + '.\n\nPlease call ' + c.client + ' to hear what we can do better.';
+    var to = [deskProp_('ADVISOR_DESK_RICKY_CONTACT') || DESK.TEST_CONTACTS.split(',')[0]];
+    if (live && deskProp_('ADVISOR_DESK_MANAGERS_CHECKED') === 'yes') to.unshift(String(c.advisorContact));
+    to.filter(function (x, i, a) { return x && a.indexOf(x) === i; }).forEach(function (x) { try { deskRioText_(x, note); } catch (e) {} });
+  }
+  return { ok: true, rating: rating };
 }
 
 /* CHANGE BY TAPS (26 Dec 2026, Ricky): the client taps the part, sees what the draft shows, taps what they want instead,
@@ -777,7 +810,7 @@ function deskEsc_(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</
 /* respond.io compares response values as text: its two branch keys, ok and same, go back as "true"/"false" (26 Dec 2026).
    The PDF pickup (it carries fields) keeps real booleans, since the site reads final and ok as true/false. */
 function deskOut_(o) {
-  var t = {}; Object.keys(o || {}).forEach(function (k) { t[k] = (k === 'ok' || k === 'same') && typeof o[k] === 'boolean' && !o.fields ? String(o[k]) : o[k]; });
+  var t = {}; Object.keys(o || {}).forEach(function (k) { t[k] = /^(ok|same|approved|stale)$/.test(k) && typeof o[k] === 'boolean' && !o.fields ? String(o[k]) : o[k]; });
   return ContentService.createTextOutput(JSON.stringify(t)).setMimeType(ContentService.MimeType.JSON);
 }
 function deskProps_() { return PropertiesService.getScriptProperties(); }
