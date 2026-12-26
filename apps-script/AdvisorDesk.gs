@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26c',
+  VERSION: '2026-12-26d',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -84,16 +84,16 @@ function deskPickup_(e) {
 
 function deskWebhook_(e) {
   var secret = deskProp_('ADVISOR_DESK_SECRET');
-  if (secret.length < 24 || String(e.parameter.desk) !== secret) return deskOut_({ ok: false, reason: 'not_allowed' });
+  if (secret.length < 24 || String(e.parameter.desk) !== secret) return deskStop_('not_allowed', '', '');
   var raw = (e.postData && e.postData.contents) || '';
-  if (raw.length > DESK.MAX_BODY) return deskOut_({ ok: false, reason: 'too_large' });
-  var b; try { b = JSON.parse(raw || '{}'); } catch (err) { return deskOut_({ ok: false, reason: 'not_json' }); }
+  if (raw.length > DESK.MAX_BODY) return deskStop_('too_large', '', raw.length);
+  var b; try { b = JSON.parse(raw || '{}'); } catch (err) { return deskStop_('not_json', '', raw.slice(0, 60)); }
   var live = deskLive_();
-  var contact = deskClean_(b.contactId);
-  if (!live && deskTesters_().indexOf(contact) < 0) return deskOut_({ ok: false, reason: 'not_a_test_chat' });
+  var contact = deskClean_(b.contactId || b.contact_id || b.id).replace(/\D+/g, '');
+  if (!live && deskTesters_().indexOf(contact) < 0) return deskStop_('not_a_test_chat', contact, 'action ' + deskClean_(b.action).slice(0, 20));
   /* Everything else is read from the contact in respond.io, not from the post, so nothing typed can break it. */
   var who = deskRio_('get', '/contact/id:' + encodeURIComponent(contact));
-  if (!who) return deskOut_({ ok: false, reason: 'contact_not_found' });
+  if (!who) return deskStop_('contact_not_found', contact, '');
   (who.custom_fields || []).forEach(function (f) { if (b[f.name] == null) b[f.name] = f.value == null ? '' : f.value; });
   b.advisorName = b.advisorName || deskClean_([who.firstName, who.lastName].join(' '));
   var action = deskClean_(b.action || b.advisor_desk_action || 'preview').toLowerCase();
@@ -126,6 +126,13 @@ function deskWebhook_(e) {
   }
 }
 
+/* A call that stops before any work is logged (no key or answers kept), so the reason can be seen. */
+function deskStop_(reason, contact, detail) {
+  Logger.log('desk call stopped: %s %s %s', reason, contact, detail);
+  try { deskLog_('', '', 'call stopped', contact, '', '', '', '', '', '', '', reason, String(detail || '').slice(0, 120)); } catch (e) {}
+  return deskOut_({ ok: false, reason: reason });
+}
+
 /* ── 1. Preview: the advisor sees the filled form in their chat and in their email ─────────────── */
 
 function deskPreview_(b, live) {
@@ -147,6 +154,8 @@ function deskPreview_(b, live) {
   var to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO;
   if (to) MailApp.sendEmail({ to: to, subject: tag + 'Fact find draft for ' + client, htmlBody: deskAdvisorEmail_(c, live),
     attachments: [pdf], name: 'Insurance Advisor Desk' });
+  deskRioText_(advisor, wa ? '📎 The filled Guardian form is above. It is in your email too.'
+    : '⚠️ The form could not be added to this chat just now. It is in your email. Say *preview* to try again.');
   deskLog_(c.id, c.version, 'preview', advisor, c.advisorName, client, '', c.mode, c.missing.join('; '), file.getId(),
     (wa ? 'WhatsApp PDF; ' : '') + (to ? 'email ' + (live ? 'advisor' : 'test address') : ''), 'ok', '');
   return { ok: true, caseId: c.id, version: c.version, whatsappPdf: wa, emailed: !!to, missing: c.missing.length };
@@ -462,9 +471,18 @@ function deskPdfBlob_(c, via) {
 }
 
 function deskSendPdf_(contactId, c, via) {
-  var r = deskRio_('post', '/contact/id:' + encodeURIComponent(contactId) + '/message',
-    { message: { type: 'attachment', attachment: { type: 'file', url: deskPdfUrl_(deskToken_(c, via), c) } } });
-  return !!(r && (r.messageId || r.id));
+  /* WhatsApp checks the address before it collects the file and gives up on a slow answer, so the site first
+     makes a ready copy (POST to the same one-time address); WhatsApp's requests are then answered at once. */
+  var url = deskPdfUrl_(deskToken_(c, via), c);
+  var ready = UrlFetchApp.fetch(url, { method: 'post', muteHttpExceptions: true });
+  if (ready.getResponseCode() !== 200) Logger.log('desk-pdf ready copy: %s', ready.getResponseCode());
+  for (var i = 0; i < 2; i++) {
+    var r = deskRio_('post', '/contact/id:' + encodeURIComponent(contactId) + '/message',
+      { message: { type: 'attachment', attachment: { type: 'file', url: url } } });
+    if (r && (r.messageId || r.id)) return true;
+    Utilities.sleep(3000);
+  }
+  return false;
 }
 
 function deskFileName_(client, version) {
@@ -615,4 +633,23 @@ function deskCheck() {
   out.push(url ? 'Private address for respond.io (keep it private): ' + url + '?desk=' + deskProp_('ADVISOR_DESK_SECRET')
                : 'No web app address yet: publish a new version first.');
   Logger.log(out.join('\n'));
+}
+
+/* Safe check of why a desk call stopped early. Shows no key, token or address. */
+function deskDiag() {
+  var out = [];
+  var s = deskProp_('ADVISOR_DESK_SECRET');
+  out.push('Desk key length ok: ' + (s.length >= 24));
+  out.push('Testing only: ' + !deskLive_() + '; test chats: ' + deskTesters_().length);
+  var t = deskRioToken_();
+  out.push('respond.io token present: ' + (t.length > 0));
+  try {
+    var r = UrlFetchApp.fetch(DESK.RIO + '/contact/id:' + deskTesters_()[0], { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + t } });
+    out.push('respond.io answers the first test chat: HTTP ' + r.getResponseCode());
+  } catch (e) { out.push('respond.io not reachable: ' + e.message); }
+  try { var lid = deskProp_('ADVISOR_DESK_LOG_ID'); if (lid) { var sh = SpreadsheetApp.openById(lid).getSheets()[0]; var n = sh.getLastRow();
+    sh.getRange(Math.max(2, n - 7), 1, Math.min(8, Math.max(1, n - 1)), sh.getLastColumn()).getValues().forEach(function (row) {
+      out.push('LOG ' + row.map(function (x) { return String(x).slice(0, 80); }).join(' | ')); }); } } catch (e) { out.push('Log not readable: ' + e.message); }
+  Logger.log(out.join('\n'));
+  return out.join('\n');
 }
