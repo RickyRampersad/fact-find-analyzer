@@ -591,8 +591,8 @@ function deskStatus() {
     'This file answers respond.io: ' + (String(doPost).indexOf('deskWebhook_') > -1)];
   try { DriveApp.getFileById(deskProp_('ADVISOR_DESK_FORM_ID') || DESK.FORM_ID).getName(); out.push('Blank Guardian form: found.'); }
   catch (e) { out.push('Blank Guardian form: NOT FOUND (share it with this account, or set ADVISOR_DESK_FORM_ID).'); }
-  try { var r = UrlFetchApp.fetch(DESK.PDF_BASE + 'x'.repeat(48) + '/check.pdf', { muteHttpExceptions: true });
-        out.push('Site desk-pdf: ' + (r.getResponseCode() === 404 ? 'answering' : 'answered ' + r.getResponseCode())); }
+  try { var r = UrlFetchApp.fetch(DESK.PDF_BASE + 'x'.repeat(48) + '/check.pdf', { method: 'head', muteHttpExceptions: true });
+        out.push('Site desk-pdf: ' + (r.getResponseCode() === 200 ? 'answering' : 'NOT LIVE YET (' + r.getResponseCode() + ')')); }
   catch (e) { out.push('Site desk-pdf: not reachable.'); }
   Logger.log(out.join('\n'));
 }
@@ -608,8 +608,8 @@ function deskCheck() {
   out.push('This file answers respond.io: ' + (String(doPost).indexOf('deskWebhook_') > -1));
   try { DriveApp.getFileById(deskProp_('ADVISOR_DESK_FORM_ID') || DESK.FORM_ID).getName(); out.push('Blank Guardian form: found.'); }
   catch (e) { out.push('Blank Guardian form: NOT FOUND.'); }
-  try { var r = UrlFetchApp.fetch(DESK.PDF_BASE + 'x'.repeat(48) + '/check.pdf', { muteHttpExceptions: true });
-        out.push('Site desk-pdf: ' + (r.getResponseCode() === 404 ? 'answering' : 'answered ' + r.getResponseCode())); }
+  try { var r = UrlFetchApp.fetch(DESK.PDF_BASE + 'x'.repeat(48) + '/check.pdf', { method: 'head', muteHttpExceptions: true });
+        out.push('Site desk-pdf: ' + (r.getResponseCode() === 200 ? 'answering' : 'NOT LIVE YET (' + r.getResponseCode() + ')')); }
   catch (e) { out.push('Site desk-pdf: not reachable.'); }
   var url = ScriptApp.getService().getUrl();
   out.push(url ? 'Private address for respond.io (keep it private): ' + url + '?desk=' + deskProp_('ADVISOR_DESK_SECRET')
