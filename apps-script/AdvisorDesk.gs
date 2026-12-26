@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26j',
+  VERSION: '2026-12-26k',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -111,6 +111,15 @@ function deskWebhook_(e) {
     if (action === 'client_reply') return deskOut_(deskClientReply_(b, live));
     if (action === 'change_part' || action === 'change_add') return deskOut_(deskChange_(b, live, action));
     if (action === 'client_rating') return deskOut_(deskClientRating_(b, live));
+    if (action === 'edit_open') {
+      /* EDIT (26 Dec 2026): the Edit tap opens with what the client asked for, from the case, so it never depends on the assistant. */
+      var ec = deskCurrentCase_(contact), asked = ec && ec.lastAsked && ec.status === 'change asked' ? String(ec.lastAsked) : '';
+      var first = ec ? String(ec.client || '').trim().split(/\s+/)[0] : '';
+      deskRioText_(contact, '✏️ *Edit*' + (ec ? ' (' + ec.client + ', version ' + ec.version + ')' : '') + '\n' +
+        (asked ? '*' + first + ' asked for:*\n' + asked.split('\n').filter(String).map(function (x) { return '• ' + x; }).join('\n') + '\n\n' : '') +
+        'Tell me what to change, for example *income is 25,000 to 39,999* or *recommendation 1 premium is 650*. The new preview comes up when the part is done.');
+      return deskOut_({ ok: true });
+    }
     if (action === 'check_phone') {
       /* The client's WhatsApp number (26 Dec 2026, Ricky): seven digits, 868 added quietly; dashes, spaces, +1 or 868 typed anyway
          are fine when seven digits are left. A good number is written back as "868 678 1234" for the confirmation. */
