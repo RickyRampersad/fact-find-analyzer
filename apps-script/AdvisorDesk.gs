@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26m',
+  VERSION: '2026-12-26n',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -111,12 +111,16 @@ function deskWebhook_(e) {
     if (action === 'client_reply') return deskOut_(deskClientReply_(b, live));
     if (action === 'change_part' || action === 'change_add') return deskOut_(deskChange_(b, live, action));
     if (action === 'client_rating') return deskOut_(deskClientRating_(b, live));
+    if (action === 'manager_page') return deskOut_(deskManagerPage_(b, live));
+    if (action === 'manager_decision') return deskOut_(deskManagerDecision_(b, live));
     if (action === 'edit_open') {
       /* EDIT (26 Dec 2026): the Edit tap opens with what the client asked for, from the case, so it never depends on the assistant. */
       var ec = deskCurrentCase_(contact), asked = ec && ec.lastAsked && ec.status === 'change asked' ? String(ec.lastAsked) : '';
+      var mgr = ec && ec.status === 'manager returned' ? String(ec.managerReason || 'No reason given') : '';
       var first = ec ? String(ec.client || '').trim().split(/\s+/)[0] : '';
       deskRioText_(contact, '✏️ *Edit*' + (ec ? ' (' + ec.client + ', version ' + ec.version + ')' : '') + '\n' +
         (asked ? '*' + first + ' asked for:*\n' + asked.split('\n').filter(String).map(function (x) { return '• ' + x; }).join('\n') + '\n\n' : '') +
+        (mgr ? '*Your direct manager asked for:*\n• ' + mgr + '\n\n' : '') +
         'Tell me what to change, for example *income is 25,000 to 39,999* or *recommendation 1 premium is 650*. The new preview comes up when the part is done.');
       return deskOut_({ ok: true });
     }
@@ -223,7 +227,7 @@ function deskSendClient_(b, live) {
     var sent = deskSendPdf_(clientId, c, 'client chat');
     c.clientContact = clientId; c.clientPhone = phone; c.sentVia = 'whatsapp'; c.status = 'with client'; c.sentAt = Date.now();
     if (deskClean_(b.advisor_client_dob)) try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_client_dob', value: '' }] }); } catch (x) {}
-    if (upd) { c.lastAsked = ''; c.prevFields = null; try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_change_note', value: '' }] }); } catch (x) {} }
+    if (upd) { c.lastAsked = ''; c.prevFields = null; c.managerAsked = false; try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_change_note', value: '' }] }); } catch (x) {} }
     deskSaveCase_(c);
     deskRio_('put', '/contact/id:' + encodeURIComponent(clientId), { custom_fields: [{ name: DESK.APPROVAL_FIELD, value: c.id + '.v' + c.version + '.' + Utilities.formatDate(new Date(), DESK.TZ, 'ddHHmmss') }] });
     deskLog_(c.id, c.version, 'send client', advisor, c.advisorName, c.client, clientId, c.mode, '', '', 'WhatsApp', sent ? 'ok' : 'pdf not sent', phone.slice(0, 5) + '…');
@@ -352,6 +356,80 @@ function deskChange_(b, live, action) {
   c.pendingChanges = (c.pendingChanges || []).concat([part + (now ? ' (draft shows: ' + now + ')' : '') + ': ' + (ask || 'no details given')]).slice(-8);
   deskSaveCase_(c);
   return { ok: true, count: c.pendingChanges.length };
+}
+
+/* MANAGER CHECK (26 Dec 2026, Ricky chose "Use this page"): after the client approves, the agent's direct manager gets a short page,
+   the typed form and the agent's workings, and taps Approve or Not approved. Approve sends the held DocuSign copy to the agent.
+   Not approved, with a reason, goes back to the agent to edit; the client then sees an updated copy and approves it again.
+   While testing, and until Ricky has checked the agent and manager list, the page goes to Ricky's own chat only. */
+function deskManagerContact_(c, live) { return live ? '' : (deskProp_('ADVISOR_DESK_RICKY_CONTACT') || DESK.TEST_CONTACTS.split(',')[0]); }
+function deskRecs_(c) {
+  var f = (c.data && c.data.fields) || {}, per = { month: 1, monthly: 1, annual: 1 / 12, annually: 1 / 12, year: 1 / 12, yearly: 1 / 12, quarterly: 1 / 3, quarter: 1 / 3, 'half-yearly': 1 / 6, 'semi-annual': 1 / 6, 'semi-annually': 1 / 6 };
+  return ['Advisors Recommendation', 'Advisors Recommendation-0', 'Advisors Recommendation-1'].map(function (k) { return f[k]; }).filter(Boolean).map(function (r) {
+    var parts = String(r).split(/,\s+/), plan = String(parts[0] || '').replace(/\s*\([^)]*\)\s*$/, '');
+    var cover = parts[1] ? deskNum_(parts[1]) : null, pm = String(parts.slice(2).join(' ')), am = pm.replace(/,/g, '').match(/\d+(?:\.\d+)?/), amt = am ? +am[0] : null;
+    var freq = (pm.match(/(semi-annually|semi-annual|half-yearly|monthly|month|annually|annual|yearly|year|quarterly|quarter)/i) || [])[1];
+    var monthly = amt != null ? amt * (per[String(freq || 'monthly').toLowerCase()] || 1) : null;
+    var prem = amt == null ? '' : deskMoney_(amt) + (!freq || /month/i.test(freq) ? ' a month' : /quarter/i.test(freq) ? ' a quarter' : /half|semi/i.test(freq) ? ' every six months' : ' a year');
+    return { text: [plan, cover != null ? deskMoney_(cover) : parts[1], prem].filter(Boolean).join(', '), cover: cover, monthly: monthly };
+  });
+}
+function deskManagerPage_(b, live) {
+  var m = deskClean_(b[DESK.APPROVAL_FIELD]).match(/^(AD-[A-Za-z0-9]+)\.v(\d+)/);
+  var c = m ? deskLoadCase_(m[1]) : null;
+  if (!c) return { ok: false, reason: 'no_case', here: 'no' };
+  if (String(b.contactId) !== String(c.clientContact)) return { ok: false, reason: 'not_this_client', here: 'no' };
+  var same = String(c.clientContact) === String(c.advisorContact) ? 'true' : 'false';
+  if (c.status !== 'approved' || c.approvedVersion !== c.version) return { ok: false, reason: 'not_approved_yet', here: 'no', same: same };
+  var mgr = deskManagerContact_(c, live);
+  if (!mgr) { deskLog_(c.id, c.version, 'manager page', c.advisorContact, c.advisorName, c.client, '', c.mode, '', '', '', 'held', 'manager list not checked yet'); return { ok: false, reason: 'manager_not_wired', here: 'no', same: same }; }
+  var recs = deskRecs_(c), income = deskBand_(((c.data && c.data.fields) || {})['Monthly Income']);
+  var prem = recs.reduce(function (t, r) { return r.monthly != null ? t + r.monthly : t; }, 0), cover = recs.reduce(function (t, r) { return r.cover != null ? t + r.cover : t; }, 0);
+  var today = Utilities.formatDate(new Date(), 'America/Port_of_Spain', 'd MMM yyyy'), approvedDay = String(c.approvedOn || '').replace(/,.*$/, '');
+  var lines = ['🏛 *ADVISOR DESK · MANAGER CHECK*' + (live ? '' : ' (TEST)'),
+    c.client + ' approved their fact find ' + (approvedDay && approvedDay !== today ? 'on ' + approvedDay : 'today') + ' (version ' + c.version + ').',
+    '👤 *Agent:* ' + (c.advisorName || 'not named'),
+    '📋 *Recommended:* ' + (recs.length ? recs.map(function (r) { return r.text; }).join('; ') : 'none picked')];
+  if (income && prem) lines.push('📊 *Premium:* about ' + Math.round(prem / income * 100) + '% of monthly income');
+  if (income && cover) lines.push('🛡 *Cover:* about ' + Math.max(1, Math.round(cover / (income * 12))) + ' times yearly income');
+  lines.push('📎 The typed form and the agent\'s workings are below.');
+  deskRioText_(mgr, lines.join('\n'));
+  var sent = deskSendPdfFrom_(mgr, deskFinalData_(c), c, 'manager chat') && deskSendPdfFrom_(mgr, deskAddendumData_(c), c, 'manager chat addendum');
+  c.managerContact = mgr; c.managerPageVersion = c.version; c.managerPageAt = Date.now(); deskSaveCase_(c);
+  deskProps_().setProperty('deskmgr_' + mgr, c.id + '.v' + c.version);
+  deskLog_(c.id, c.version, 'manager page', c.advisorContact, c.advisorName, c.client, mgr, c.mode, '', '', 'WhatsApp', sent ? 'ok' : 'pdf not sent', '');
+  return { ok: true, here: String(mgr) === String(b.contactId) ? 'yes' : 'no', same: same, agentHere: String(mgr) === String(c.advisorContact) ? 'yes' : 'no' };
+}
+function deskManagerDecision_(b, live) {
+  var mgr = deskClean_(b.contactId), ref = deskProp_('deskmgr_' + mgr), m = ref.match(/^(AD-[A-Za-z0-9]+)\.v(\d+)$/);
+  var c = m ? deskLoadCase_(m[1]) : null;
+  if (!c || String(c.managerContact) !== mgr) return { ok: false, reason: 'no_case' };
+  if (c.version !== +m[2] || c.status !== 'approved') {
+    deskRioText_(mgr, 'That fact find for ' + c.client + ' has changed since this check, so this decision was not used. The latest version comes to you once the client approves it.');
+    return { ok: false, reason: 'changed' };
+  }
+  var approve = /^approve/i.test(deskClean_(b.decision));
+  var r = deskClean_(b.reason || b.advisor_manager_reason).slice(0, 300);
+  r = { 'Premium too high': 'Premium too high for income', 'Cover too high or low': 'Cover too high or too low' }[r] || r;
+  var tag = live ? '' : 'TEST. ', first = String(c.client || '').trim().split(/\s+/)[0];
+  var when = Utilities.formatDate(new Date(), 'America/Port_of_Spain', 'd MMM yyyy, h:mm a');
+  c.managerDecision = approve ? 'Approved' : 'Not approved'; c.managerDecidedOn = when; c.managerReason = approve ? '' : (r || 'No reason given');
+  deskProps_().deleteProperty('deskmgr_' + mgr);
+  if (approve) {
+    c.status = 'manager approved'; c.docusignHeld = false; deskSaveCase_(c);
+    deskRioText_(c.advisorContact, '✅ ' + tag + 'Your direct manager approved ' + c.client + '\'s fact find (version ' + c.version + ').\nCase ' + c.id + '. Client approved ' + (c.approvedOn || '') + '; manager approved ' + when + '.\n\n' +
+      '📎 The typed form for DocuSign is below, with no draft marks. Send this one form to ' + first + ' through DocuSign.');
+    var ok = deskSendFinal_(c, live);
+    deskLog_(c.id, c.version, 'manager decision', c.advisorContact, c.advisorName, c.client, mgr, c.mode, '', '', '', 'approved', ok ? 'docusign copy sent' : 'docusign copy not sent');
+    return { ok: true, decision: 'approved' };
+  }
+  var keep = {}, pf = (c.data && c.data.fields) || {};
+  Object.keys(pf).forEach(function (k) { if (/^(Monthly Income|House 16|Advisors Recommendation(-\d)?|Reasons for Choice(-\d)?)$/.test(k)) keep[k] = pf[k]; });
+  c.status = 'manager returned'; c.prevFields = keep; c.lastAsked = ''; c.managerAsked = true; c.docusignHeld = false; deskSaveCase_(c);
+  deskRioText_(c.advisorContact, '↩️ ' + tag + 'Your direct manager did not approve ' + c.client + '\'s fact find (version ' + c.version + ').\n*Reason:* ' + c.managerReason + '\n\n' +
+    'Tap *Edit* to update it, then preview and send again. ' + first + ' sees the updated copy and what changed, approves it, and it comes back to your manager.');
+  deskLog_(c.id, c.version, 'manager decision', c.advisorContact, c.advisorName, c.client, mgr, c.mode, '', '', '', 'not approved', c.managerReason);
+  return { ok: true, decision: 'not approved', agentHere: String(mgr) === String(c.advisorContact) ? 'yes' : 'no' };
 }
 
 /* The advisor taps "Client approved" after a client approves by email. */
@@ -662,7 +740,7 @@ function deskSendFinal_(c, live) {
   try {
     var pdf = deskPdfBlobFrom_(fin, c, 'advisor email final');
     if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + 'Approved: fact find for DocuSign, ' + c.client,
-      htmlBody: '<p>' + deskEsc_(c.client) + ' approved version ' + c.version + '. The typed Guardian fact find for DocuSign is attached, with no draft marks.</p>' +
+      htmlBody: '<p>' + deskEsc_(c.client) + ' approved version ' + c.version + ', and your direct manager approved it. The typed Guardian fact find for DocuSign is attached, with no draft marks.</p>' +
         '<p>Send this one form to ' + deskEsc_(c.client) + ' through DocuSign. If anything changes now, it needs a fresh approval.</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>',
       attachments: [pdf], name: 'Insurance Advisor Desk' });
     ok = deskSendPdfFrom_(c.advisorContact, fin, c, 'advisor chat final');
@@ -738,15 +816,17 @@ function deskAdvisorEmail_(c, live) {
    No workings, no empty recommendation lines. Wording for real clients still needs Ricky's okay. */
 /* What changed since the version the client asked to change: each request, then each line that moved, then anything kept. */
 function deskChangedText_(c, note) {
-  if (!c.lastAsked || !c.prevFields) return '';
-  var nf = c.data.fields || {}, out = ['✏️ *You asked for*'].concat(String(c.lastAsked).split('\n').filter(String).map(function (x) { return '• ' + x; }));
+  /* After a manager's "Not approved" the client sees only what changed: nothing about the manager (26 Dec 2026). */
+  if (!c.prevFields || (!c.lastAsked && !c.managerAsked)) return '';
+  var nf = c.data.fields || {}, out = c.lastAsked ? ['✏️ *You asked for*'].concat(String(c.lastAsked).split('\n').filter(String).map(function (x) { return '• ' + x; })) : [];
   var label = { 'Monthly Income': 'Monthly income', 'House 16': 'Monthly expenses' }, moved = [];
   Object.keys(c.prevFields).forEach(function (k) {
     var was = c.prevFields[k] || '-', now = nf[k] || '-';
     var norm = function (x) { return String(x).replace(/\s+/g, ' ').trim().toLowerCase(); };
     if (was !== now && norm(was).indexOf(norm(now)) < 0 && norm(now).indexOf(norm(was)) < 0) moved.push('• ' + (label[k] || (/Reasons/.test(k) ? 'Reason' : 'Recommendation')) + ': was ' + was + ', now *' + now + '*');
   });
-  out.push('', '🔄 *What changed*');
+  if (out.length) out.push('');
+  out.push('🔄 *What changed*');
   out = out.concat(moved.length ? moved : ['• Nothing on the form changed.']);
   if (note && !/^(-|none|no)$/i.test(note)) out.push('', '💬 *From your agent*', note.slice(0, 400));
   else if (!moved.length) out.push('', '💬 Your agent will explain why nothing changed.');
