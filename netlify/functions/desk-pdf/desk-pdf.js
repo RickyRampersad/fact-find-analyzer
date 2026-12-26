@@ -27,9 +27,11 @@ exports.handler = async function (event) {
   const parts = String(event.path || '').split('/').filter(Boolean);
   const at = parts.indexOf('desk-pdf');
   const token = at > -1 ? (parts[at + 1] || '') : '';
+  // FactFind360's own check (deskStatus): says the function is live, touches no token and no answers.
+  if (token === 'check' && parts.length === at + 2) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'desk-pdf ready' };
   if (!/^[A-Za-z0-9]{40,96}$/.test(token)) return notFound();
   const method = String(event.httpMethod || 'GET').toUpperCase();
-  if (method === 'HEAD') return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/pdf' }, body: '' };  // a HEAD does not use the token up
+  if (method === 'HEAD') return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/pdf' }, body: '' };  // a HEAD does not use the token up (Netlify may pass a HEAD on as a GET, so ADVISOR_DESK_PDF_PICKUPS can allow more than one collection)
   if (method !== 'GET') return { statusCode: 405, headers: HEAD, body: '' };
 
   let data;
