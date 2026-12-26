@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26h',
+  VERSION: '2026-12-26i',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -196,9 +196,9 @@ function deskSendClient_(b, live) {
     c.missing = (c.missing || []).filter(function (x) { return !/^Date of birth/.test(x); });
     c.addendum = (c.addendum || []).filter(function (x) { return !/^- Date of birth/.test(x); });
   }
-  if (deskClean_(b.advisor_client_dob)) try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_client_dob', value: '' }] }); } catch (x) {}
   c.pendingChanges = [];
   if (via === 'whatsapp') {
+    if (!deskClean_(b.advisor_client_phone)) return { ok: false, reason: 'no_phone' };
     var phone = deskPhone_(b.advisor_client_phone);
     if (!phone) return { ok: false, reason: 'phone' };
     var who = deskRio_('get', '/contact/phone:' + encodeURIComponent(phone));
@@ -212,6 +212,7 @@ function deskSendClient_(b, live) {
       '\n\n📎 The Guardian fact find attached is the full record you are approving.');
     var sent = deskSendPdf_(clientId, c, 'client chat');
     c.clientContact = clientId; c.clientPhone = phone; c.sentVia = 'whatsapp'; c.status = 'with client'; c.sentAt = Date.now();
+    if (deskClean_(b.advisor_client_dob)) try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_client_dob', value: '' }] }); } catch (x) {}
     if (upd) { c.lastAsked = ''; c.prevFields = null; try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_change_note', value: '' }] }); } catch (x) {} }
     deskSaveCase_(c);
     deskRio_('put', '/contact/id:' + encodeURIComponent(clientId), { custom_fields: [{ name: DESK.APPROVAL_FIELD, value: c.id + '.v' + c.version + '.' + Utilities.formatDate(new Date(), DESK.TZ, 'ddHHmmss') }] });
@@ -237,7 +238,8 @@ function deskSaySend_(r, live) {
     ', version ' + r.version + '. When your client replies to approve, tap *Client approved*.';
   var why = {
     no_preview: 'there is no previewed form yet. Say *preview* first.',
-    phone: 'that number does not look like a Trinidad and Tobago mobile. Type 7 digits, or 868 and 7 digits.',
+    phone: 'that number needs seven digits. Please type just the seven digits; 868 goes in front for you.',
+    no_phone: 'the client\'s number did not reach FactFind360. Nothing went to your client. Please tap Submit to client again.',
     client_not_on_whatsapp_yet: 'that number has not messaged HELP 868 yet, so WhatsApp will not let us start the chat. Send it by email instead, or ask your client to message HELP 868 first.',
     client_not_a_test_chat: 'while testing, the desk only sends to the test number.',
     no_client_email: 'there is no email address for your client. Add it on the desk first.'
@@ -699,7 +701,8 @@ function deskChangedText_(c, note) {
   var label = { 'Monthly Income': 'Monthly income', 'House 16': 'Monthly expenses' }, moved = [];
   Object.keys(c.prevFields).forEach(function (k) {
     var was = c.prevFields[k] || '-', now = nf[k] || '-';
-    if (was !== now) moved.push('• ' + (label[k] || (/Reasons/.test(k) ? 'Reason' : 'Recommendation')) + ': was ' + was + ', now *' + now + '*');
+    var norm = function (x) { return String(x).replace(/\s+/g, ' ').trim().toLowerCase(); };
+    if (was !== now && norm(was).indexOf(norm(now)) < 0 && norm(now).indexOf(norm(was)) < 0) moved.push('• ' + (label[k] || (/Reasons/.test(k) ? 'Reason' : 'Recommendation')) + ': was ' + was + ', now *' + now + '*');
   });
   out.push('', '🔄 *What changed*');
   out = out.concat(moved.length ? moved : ['• Nothing on the form changed.']);
@@ -771,7 +774,12 @@ function deskLog_(caseId, version, action, advisorContact, advisor, client, clie
 }
 function deskClean_(v) { return String(v == null ? '' : v).replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 2000); }
 function deskEsc_(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-function deskOut_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+/* respond.io compares response values as text: its two branch keys, ok and same, go back as "true"/"false" (26 Dec 2026).
+   The PDF pickup (it carries fields) keeps real booleans, since the site reads final and ok as true/false. */
+function deskOut_(o) {
+  var t = {}; Object.keys(o || {}).forEach(function (k) { t[k] = (k === 'ok' || k === 'same') && typeof o[k] === 'boolean' && !o.fields ? String(o[k]) : o[k]; });
+  return ContentService.createTextOutput(JSON.stringify(t)).setMimeType(ContentService.MimeType.JSON);
+}
 function deskProps_() { return PropertiesService.getScriptProperties(); }
 function deskProp_(k) { return String(deskProps_().getProperty(k) || '').trim(); }
 
