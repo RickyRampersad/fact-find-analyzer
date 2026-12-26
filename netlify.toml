@@ -275,3 +275,27 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     Cache-Control = "no-store"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE ADVISOR DESK'S ONE-TIME FORM ADDRESS (26 December 2026, test clients only)
+#
+# The Insurance Advisor Desk on WhatsApp (HELP 868) sends the advisor and the
+# client the filled Guardian fact find as a PDF. WhatsApp can only send a file
+# it collects from a web address, so netlify/functions/desk-pdf hands each PDF
+# out once, from a random address that stops working after it is collected or
+# after a few minutes. It holds no client data and no key: the answers come from
+# the FactFind360 script only while the token is unused. Nothing is shared from
+# Drive. /desk-pdf/<token>/<file>.pdf is the address WhatsApp is given.
+# ─────────────────────────────────────────────────────────────────────────────
+[[redirects]]
+  from = "/desk-pdf/*"
+  to = "/.netlify/functions/desk-pdf/:splat"
+  status = 200
+  force = true
+
+# The function's source is not part of the site either.
+[[redirects]]
+  from = "/netlify/*"
+  to = "/index.html"
+  status = 404
+  force = true
