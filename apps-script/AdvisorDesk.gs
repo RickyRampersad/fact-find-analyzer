@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26l',
+  VERSION: '2026-12-26m',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -243,7 +243,7 @@ function deskSendClient_(b, live) {
 function deskSaySend_(r, live) {
   if (r.ok && r.via === 'whatsapp') return '📤 Sent to ' + r.client + ' on WhatsApp at ' + String(r.phone).replace(/^\+1868(\d{3})(\d{4})$/, '868-$1-$2') +
     ': the draft (version ' + r.version + ') and the Approve or Ask for a change buttons. Their answer comes to you here.' +
-    '\n\nOnce they approve, download the typed form and send it through DocuSign to sign.';
+    '\n\nOnce they approve, your direct manager checks it, and then the typed form for DocuSign comes to you.';
   if (r.ok && r.via === 'email') return '📧 Sent to ' + r.client + ' by email' + (live ? '' : ' (TEST: to the branch test address, not the client)') +
     ', version ' + r.version + '. When your client replies to approve, tap *Client approved*.';
   var why = {
