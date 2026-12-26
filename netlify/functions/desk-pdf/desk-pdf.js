@@ -15,10 +15,20 @@
  *
  * Address: https://factfind360.com/desk-pdf/<token>/<file name>.pdf   (netlify.toml sends /desk-pdf/* here)
  */
-const { PDFDocument, StandardFonts, rgb, degrees } = require('./pdf-lib.min.js');
+const { PDFDocument, StandardFonts, TextAlignment, rgb, degrees } = require('./pdf-lib.min.js');
+const { getStore, connectLambda } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, bundled into one file
+
+/* READY COPY (26 Dec 2026): WhatsApp checks the address before it collects the file and gives up on a slow answer,
+   so the FactFind360 script first POSTs to the same address. This fills the form once and keeps the PDF in the site's
+   private blob store, under the random token, for SERVE_SECONDS and SERVE_TIMES collections. Then WhatsApp's GETs are
+   answered at once, with the file's length. Nothing else can list or reach the store; the copy is deleted when used up. */
+const SERVE_SECONDS = 300, SERVE_TIMES = 3;
 
 const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6bRR9gTQ-Y-Yc1up0FNGkCKGaQdet-APT1PJsrAxxJ3dsQ/exec';
 const NAVY = rgb(0, 0.16, 0.45);
+/* Typed answers (26 Dec 2026, Ricky): dark blue, so they stand apart from the printed black and still read in black and white,
+   and lined up on the left of each box. */
+const INK = '0 0.16 0.45 rg';
 const HEAD = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 
 function notFound() { return { statusCode: 404, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'Not found' }; }
@@ -31,8 +41,14 @@ exports.handler = async function (event) {
   if (token === 'check' && parts.length === at + 2) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'desk-pdf ready' };
   if (!/^[A-Za-z0-9]{40,96}$/.test(token)) return notFound();
   const method = String(event.httpMethod || 'GET').toUpperCase();
-  if (method === 'HEAD') return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/pdf' }, body: '' };  // a HEAD does not use the token up (Netlify may pass a HEAD on as a GET, so ADVISOR_DESK_PDF_PICKUPS can allow more than one collection)
-  if (method !== 'GET') return { statusCode: 405, headers: HEAD, body: '' };
+  let store = null;
+  try { connectLambda(event); store = getStore('desk-pdf'); } catch (e) { store = null; }
+
+  if (method === 'GET' || method === 'HEAD') {
+    const ready = store ? await serveReady(store, token, method) : null;
+    if (ready) return ready;
+  }
+  if (method !== 'GET' && method !== 'POST') return { statusCode: 405, headers: HEAD, body: '' };
 
   let data;
   try {
@@ -49,12 +65,46 @@ exports.handler = async function (event) {
   try {
     const bytes = await deskFill(data);
     const name = String(data.name || 'Fact-Find-draft.pdf').replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 90) || 'Fact-Find-draft.pdf';
-    return {
-      statusCode: 200, isBase64Encoded: true, body: Buffer.from(bytes).toString('base64'),
-      headers: { ...HEAD, 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="' + name + '"' }
-    };
+    if (method === 'POST') {                                   // the script getting a ready copy for WhatsApp
+      if (!store) return { statusCode: 503, headers: HEAD, body: '' };
+      await sweep(store);                                      // first remove any copy past its time
+      try { await store.set(token, Buffer.from(bytes), { metadata: { name: name, left: SERVE_TIMES, until: Date.now() + SERVE_SECONDS * 1000 } }); }
+      catch (e) { return { statusCode: 503, headers: { ...HEAD, 'Content-Type': 'text/plain' }, body: 'store: ' + String(e && e.message || e).slice(0, 200) }; }
+      return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json' }, body: JSON.stringify({ ok: true, bytes: bytes.length }) };
+    }
+    return pdfResponse(Buffer.from(bytes), name);
   } catch (e) { return { statusCode: 500, headers: HEAD, body: '' }; }
 };
+
+function pdfResponse(buf, name, head) {
+  return {
+    statusCode: 200, isBase64Encoded: !head, body: head ? '' : buf.toString('base64'),
+    headers: { ...HEAD, 'Cache-Control': 'no-store, no-transform', 'Content-Type': 'application/pdf', 'Content-Length': String(buf.length),
+               'Content-Disposition': 'inline; filename="' + name + '"' }
+  };
+}
+
+/* Deletes every ready copy whose time is up, so nothing outlives its few minutes even if nobody asks for it again. */
+async function sweep(store) {
+  try {
+    const { blobs } = await store.list();
+    for (const b of blobs || []) {
+      try { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.until > Date.now())) await store.delete(b.key); } catch (e) {}
+    }
+  } catch (e) {}
+}
+
+async function serveReady(store, token, method) {
+  let got;
+  try { got = await store.getWithMetadata(token, { type: 'arrayBuffer' }); } catch (e) { return null; }
+  if (!got || !got.data) return null;
+  const meta = got.metadata || {};
+  if (!(meta.until > Date.now()) || !(meta.left > 0)) { try { await store.delete(token); } catch (e) {} return notFound(); }
+  const buf = Buffer.from(got.data);
+  const left = meta.left - 1;
+  try { if (left > 0) await store.set(token, buf, { metadata: { ...meta, left: left } }); else await store.delete(token); } catch (e) {}
+  return pdfResponse(buf, meta.name || 'Fact-Find-draft.pdf', method === 'HEAD');
+}
 
 async function deskFill(data) {
   const doc = await PDFDocument.load(Buffer.from(data.form, 'base64'));
@@ -76,7 +126,13 @@ async function deskFill(data) {
       const lines = text.split('\n').reduce((n, ln) => n + Math.max(1, Math.ceil(font.widthOfTextAtSize(ln, size) / Math.max(20, r.width - 6))), 0);
       while (size > 4.5 && lines * size * 1.2 > r.height) size -= 0.5;
     }
-    try { f.setFontSize(size); f.updateAppearances(font); } catch (e) {}
+    try {
+      f.setAlignment(TextAlignment.Left);
+      f.setFontSize(size);
+      const da = String(f.acroField.getDefaultAppearance() || '/Helv ' + size + ' Tf');
+      f.acroField.setDefaultAppearance(da.replace(/[\d.\s]+(?:rg|g|k)\b/g, ' ').replace(/\s+/g, ' ').trim() + ' ' + INK);
+      f.updateAppearances(font);
+    } catch (e) {}
   }
   for (const name of (data.checks || [])) { try { form.getCheckBox(String(name)).check(); } catch (e) {} }
   const tag = String(data.tag || '');
