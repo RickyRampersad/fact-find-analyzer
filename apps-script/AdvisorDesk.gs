@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27a',
+  VERSION: '2026-12-27b',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -165,7 +165,7 @@ function deskPreview_(b, live) {
   var values = deskFormValues_(b);
   var c = deskCase_(advisor, client);
   c.data = { fields: values.fields, checks: values.checks, tag: tag, name: deskFileName_(client, c.version) };
-  c.missing = values.missing; c.summary = values.summary; c.status = 'previewed';
+  c.missing = values.missing; c.summary = values.summary; c.gaps = (values.gaps || []).slice(0, 8); c.status = 'previewed';
   c.addendum = values.addendum.map(function (x) { return String(x).slice(0, 400); }).slice(0, 40);
   c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskAgentCode_(b);
   c.advisorEmail = deskClean_(b.advisorEmail); c.clientEmail = deskClean_(b.advisor_client_email);
@@ -372,7 +372,7 @@ function deskRecs_(c) {
     var monthly = amt != null ? amt * (per[String(freq || 'monthly').toLowerCase()] || 1) : null;
     var prem = amt == null ? '' : deskMoney_(amt) + (!freq || /month/i.test(freq) ? ' a month' : /quarter/i.test(freq) ? ' a quarter' : /half|semi/i.test(freq) ? ' every six months' : ' a year');
     var kind = /critical|rejuvenator|illness/i.test(r) ? 'ci' : /accident|PA \+|praesidia/i.test(r) ? 'pa' : /pension|annuity|life secure|lifestyle|saving|reliance|ipi|health/i.test(r) ? 'other' : 'life';
-    return { text: [plan, cover != null ? deskMoney_(cover) : parts[1], prem].filter(Boolean).join(', '), cover: cover, monthly: monthly, kind: kind };
+    return { text: [plan, cover != null ? deskMoney_(cover) : (/^not applicable/i.test(parts[1] || '') ? '' : parts[1]), prem].filter(Boolean).join(', '), cover: cover, monthly: monthly, kind: kind };
   });
 }
 function deskManagerPage_(b, live) {
@@ -396,7 +396,8 @@ function deskManagerPage_(b, live) {
     c.client + ' approved their fact find ' + (approvedDay && approvedDay !== today ? 'on ' + approvedDay : 'today') + ' (version ' + c.version + ').',
     '👤 *Agent:* ' + (c.advisorName || 'not named'),
     '📋 *Recommended:* ' + (recs.length ? recs.map(function (r) { return r.text; }).join('; ') : 'none picked')];
-  if (needs.length) lines.splice(3, 0, '🎯 *Needs and gaps* (from the tapped answers)\n' + needs.join('\n'));
+  if (c.gaps && c.gaps.length) needs = c.gaps.map(function (g) { return '• ' + g; });
+  if (needs.length) lines.splice(3, 0, '🎯 *Needs and gaps* (from the tapped answers' + (c.gaps && c.gaps.length ? '; ★ = client\'s priority' : '') + ')\n' + needs.join('\n'));
   if (income && prem) lines.push('📊 *Premium:* about ' + Math.round(prem / income * 100) + '% of the client\'s monthly income' + (budget ? '; budget ' + deskMoney_(budget) + ' a month' + (prem > budget ? ' ⚠️ picks total ' + deskMoney_(prem) + ', over budget' : '') : ''));
   if (income && cover) lines.push('🛡 *Life cover:* about ' + (cover / (income * 12)).toFixed(1) + ' times yearly income' + (ci ? '; serious illness ' + deskMoney_(ci) : ''));
   else if (ci) lines.push('🛡 *Serious illness cover:* ' + deskMoney_(ci));
@@ -705,6 +706,15 @@ function deskFormValues_(b) {
     else if (/sav/i.test(p)) add(['Savings', 'Regular saving', 'Advisor to confirm', 'Ongoing']);
   });
   if (/^(none|under 3)/i.test(money['emergency fund'] || '') && expenses) add(['Emergency fund', '3 months of expenses', deskMoney_(expenses * 3), '12 months']);
+  /* EVERY GAP for the manager page (27 Dec 2026): not only the client's priorities; a star marks the ones the client picked. */
+  var star = function (re) { return pri.some(function (p) { return re.test(p); }) ? ' ★' : ''; }, gaps = [];
+  if (insNeed > 0) gaps.push('Life cover' + star(/family|home|protect/i) + ': *' + deskMoney_(insNeed) + '* (family and debts at death, less cover held)');
+  if (income && ciYears) gaps.push('Serious illness' + star(/illness|critical/i) + ': *' + deskMoney_(ciNeed) + '* (' + ciYears + ' years of income' + (activeCI ? ', less cover held' : '') + ')');
+  if (income && (ageMid == null || ageMid <= 65)) gaps.push('Loss of income' + star(/accident|disab|loss of income|income protect/i) + ': *' + deskMoney_(income * 0.75) + ' a month* (75% of income, up to 24 months)');
+  if (fund) gaps.push('Retirement income' + star(/retire/i) + ': *' + deskMoney_(fundGap) + '* (fund needed at ' + retAge + ' for ' + Math.round(pct * 100) + '% of income)');
+  else if (spia) gaps.push('Retirement income' + star(/retire/i) + ': annuity at retirement, advisor to quote');
+  if (eduNeed) gaps.push('Education' + star(/educat/i) + ': *' + deskMoney_(eduNeed) + '* (' + schoolKids + ' child' + (schoolKids > 1 ? 'ren' : '') + ')');
+  if (/^(none|under 3)/i.test(money['emergency fund'] || '') && expenses) gaps.push('Emergency fund: *' + deskMoney_(expenses * 3) + '* (3 months of expenses)');
   rows.slice(0, 6).forEach(function (r, i) { var s = i ? '-' + (i - 1) : ''; f['Need' + s] = r[0]; f['Description' + s] = r[1]; f['Value' + s] = r[2]; f['Timeframe' + s] = r[3]; });
   if (/^yes/i.test(ex.medical || '')) f['Medical Condition'] = 'Yes: advisor records details in person';
   else if (quick) missing.push('Medical history (not asked on WhatsApp; record it in person)');
@@ -754,7 +764,7 @@ function deskFormValues_(b) {
     fund ? 'Retirement at ' + retAge + ': fund ' + deskMoney_(fundGap) + ', saving ' + deskMoney_(s5) + ' a month at 5%.' : '',
     recNo ? 'Recommended: ' + [f['Advisors Recommendation'], f['Advisors Recommendation-0'], f['Advisors Recommendation-1']].filter(Boolean).join('; ') + '.' : 'No recommendation picked yet.'
   ].concat(notes).filter(String).join('\n');
-  return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum };
+  return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum, gaps: gaps };
 }
 
 /* ── the PDF through the one-time address ───────────────────────────────────────────────────────── */
