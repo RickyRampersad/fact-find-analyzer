@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27d',
+  VERSION: '2026-12-27e',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -40,6 +40,8 @@ var DESK = {
   TEST_CONTACTS: '571301696',
   TEST_TO: 'ricky.rampersad@myguardiangroup.com',
   RIO: 'https://api.respond.io/v2',
+  HELP868_WA: '',                                  // HELP 868's own WhatsApp number, digits only (e.g. 1868...), for the client link; property HELP868_WA_NUMBER wins
+  CLIENT_LINK_DAYS: 7,                              // a client link works for this many days
   APPROVAL_FIELD: 'advisor_approval_case',          // setting it starts the client approval workflow in respond.io
   SHEET_DEFAULT: '1iytBbnETQFRmkveDSxadjsAfN07aMTW9E2slcA5qaWI',
   TZ: 'America/Port_of_Spain',
@@ -155,6 +157,63 @@ function deskWebhook_(e) {
       var lbl = { client_income: 'Client\'s income', partner_income: 'Partner\'s income', ret_age: 'Retirement age', ret_pct: 'Retirement income wanted' }[item] || spec[1];
       deskRioText_(contact, '✏️ *' + lbl + '*\nWas: ' + (was || 'not given') + '\nNow: *' + val + '*\n\nThe new preview is coming up.');
       return deskOut_({ ok: true, same: was === val ? 'true' : 'false' });
+    }
+    /* CLIENT LINK (26-27 Dec 2026, Ricky: "do you wish to send it for a client, or ... complete it yourself?"; "the less input a client
+       and an agent have, it's the better"). The agent forwards one link; it opens HELP 868 with a short first line and a code that
+       ties the chat to the agent. The link holds no client details. The client taps a short needs check; the answers go to the agent,
+       who picks the plan and premium as usual. Nothing is sent to anyone but the agent and the client who used the code. */
+    if (action === 'client_link') {
+      var num = (deskProp_('HELP868_WA_NUMBER') || DESK.HELP868_WA).replace(/\D/g, '');
+      if (!num) { deskRioText_(contact, 'The client link is not switched on yet: HELP 868\'s WhatsApp number still has to be added. Tap *Do it myself* for now.'); return deskOut_({ ok: false, reason: 'no_number' }); }
+      var code = 'FF-' + Utilities.getUuid().replace(/[^A-Z0-9]/gi, '').toUpperCase().replace(/[O0I1]/g, '').slice(0, 5);
+      deskProps_().setProperty('ffinv_' + code, JSON.stringify({ agent: contact, agentName: deskClean_(b.advisorName), at: Date.now(), used: '' }));
+      var hello = 'Hello, I would like to start my needs check with the Advisor Desk. My code is ' + code + '.';
+      var agentFirst = deskClean_(b.advisorName).split(/\s+/)[0] || 'your agent';
+      deskRioText_(contact, '🔗 *Client link ready* (' + code + ')\nForward the next message to your client. It holds no client details, and it works for ' + DESK.CLIENT_LINK_DAYS + ' days. You get the answers here when your client finishes.');
+      deskRioText_(contact, 'Hello. This is ' + deskClean_(b.advisorName) + ', your Guardian Life agent with the Ricky Rampersad Branch.\n\nPlease tap the link below to complete a short needs check on WhatsApp with our Advisor Desk. It takes about 3 minutes and is all taps. Your answers come only to me.\n\nhttps://wa.me/' + num + '?text=' + encodeURIComponent(hello) + '\n\nThank you,\n' + agentFirst);
+      return deskOut_({ ok: true, code: code });
+    }
+    if (action === 'client_claim') {
+      var cc = deskClean_(b.advisor_ff_code).toUpperCase().match(/FF-[A-Z2-9]{5}/), inv = null;
+      if (cc) { try { inv = JSON.parse(deskProp_('ffinv_' + cc[0]) || 'null'); } catch (x) { inv = null; } }
+      var fresh = inv && Date.now() - inv.at < DESK.CLIENT_LINK_DAYS * 86400000;
+      if (!fresh || (inv.used && String(inv.used) !== String(contact))) {
+        deskRioText_(contact, 'Thank you for your message. That needs-check code has expired or was already used. Please ask your agent to send a new link.');
+        return deskOut_({ ok: false, reason: inv ? 'expired_or_used' : 'no_code' });
+      }
+      inv.used = contact; inv.started = Date.now(); deskProps_().setProperty('ffinv_' + cc[0], JSON.stringify(inv));
+      deskProps_().setProperty('ffclient_' + contact, cc[0]);
+      var cn = deskClean_([who.firstName, who.lastName].join(' ')).split(/\s+/)[0] || 'there';
+      deskRioText_(contact, '🏛️ *RICKY RAMPERSAD BRANCH · ADVISOR DESK*\nHello ' + cn + '. ' + (inv.agentName || 'Your agent') + ' asked us to help you with a short needs check for your Guardian Life planning.\n\n' +
+        '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.');
+      return deskOut_({ ok: true, agent_name: inv.agentName || 'your agent' });
+    }
+    if (action === 'client_done' || action === 'client_stalled') {
+      var code2 = deskProp_('ffclient_' + contact), inv2 = null;
+      try { inv2 = JSON.parse(deskProp_('ffinv_' + code2) || 'null'); } catch (x) { inv2 = null; }
+      if (!inv2 || String(inv2.used) !== String(contact)) return deskOut_({ ok: false, reason: 'no_invite' });
+      var agent = String(inv2.agent), clientName = deskClean_([who.firstName, who.lastName].join(' ')) || 'Your client';
+      if (action === 'client_stalled') {
+        if (agent !== String(contact)) deskRioText_(agent, '⏳ ' + clientName + ' started the needs check (' + code2 + ') but has not finished it yet. They can send the same link message again to start over, or you can tap *Do it myself* with them.');
+        else deskRioText_(agent, '⏳ TEST. The client has not finished the needs check (' + code2 + ') yet.');
+        return deskOut_({ ok: true });
+      }
+      var keys = ['advisor_ff_you', 'advisor_ff_partner', 'advisor_ff_children', 'advisor_ff_policies', 'advisor_ff_money'];
+      var copy = keys.map(function (k) { return { name: k, value: deskClean_(b[k]) || 'None' }; }).concat([
+        { name: 'advisor_ff_pol2', value: '-' }, { name: 'advisor_ff_pol3', value: '-' }, { name: 'advisor_ff_pol4', value: '-' },
+        { name: 'advisor_ff_extras', value: 'Not asked (quick review)' }, { name: 'advisor_ff_mode', value: 'Quick review' },
+        { name: 'advisor_client_name', value: clientName }, { name: 'advisor_client_email', value: '' }, { name: 'advisor_rec_n', value: '0' },
+        { name: 'advisor_rec1', value: '' }, { name: 'advisor_rec2', value: '' }, { name: 'advisor_rec3', value: '' }, { name: 'advisor_rec4', value: '' },
+        { name: 'advisor_change_note', value: '' }, { name: 'advisor_ff_nis_amt', value: '' }, { name: 'advisor_ff_pension_amt', value: '' }, { name: 'advisor_ff_ret_savings', value: '' }]);
+      if (!deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: copy })) return deskOut_({ ok: false, reason: 'agent_save_failed' });
+      inv2.done = Date.now(); deskProps_().setProperty('ffinv_' + code2, JSON.stringify(inv2)); deskProps_().deleteProperty('ffclient_' + contact);
+      var mins = inv2.started ? Math.max(1, Math.round((inv2.done - inv2.started) / 60000)) : '';
+      deskRioText_(agent, '📋 FACT FIND ANSWERS (from ' + clientName + ', by WhatsApp, ' + code2 + (mins ? ', ' + mins + ' min' : '') + ')\n' +
+        '1. Your client: ' + clientName + ' (email not asked)\n' +
+        '2. Client: ' + copy[0].value + '\n3. Partner: ' + copy[1].value + '\n4. Children: ' + copy[2].value + '\n5. Existing policies: ' + copy[3].value +
+        '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, replacement, medical.');
+      deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: [{ name: 'advisor_ff_ready', value: code2 + '.' + Date.now() }] });
+      return deskOut_({ ok: true, same: agent === String(contact) ? 'true' : 'false' });
     }
     if (action === 'check_phone') {
       /* The client's WhatsApp number (26 Dec 2026, Ricky): seven digits, 868 added quietly; dashes, spaces, +1 or 868 typed anyway
