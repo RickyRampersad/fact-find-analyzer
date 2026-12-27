@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-26n',
+  VERSION: '2026-12-27a',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -371,7 +371,8 @@ function deskRecs_(c) {
     var freq = (pm.match(/(semi-annually|semi-annual|half-yearly|monthly|month|annually|annual|yearly|year|quarterly|quarter)/i) || [])[1];
     var monthly = amt != null ? amt * (per[String(freq || 'monthly').toLowerCase()] || 1) : null;
     var prem = amt == null ? '' : deskMoney_(amt) + (!freq || /month/i.test(freq) ? ' a month' : /quarter/i.test(freq) ? ' a quarter' : /half|semi/i.test(freq) ? ' every six months' : ' a year');
-    return { text: [plan, cover != null ? deskMoney_(cover) : parts[1], prem].filter(Boolean).join(', '), cover: cover, monthly: monthly };
+    var kind = /critical|rejuvenator|illness/i.test(r) ? 'ci' : /accident|PA \+|praesidia/i.test(r) ? 'pa' : /pension|annuity|life secure|lifestyle|saving|reliance|ipi|health/i.test(r) ? 'other' : 'life';
+    return { text: [plan, cover != null ? deskMoney_(cover) : parts[1], prem].filter(Boolean).join(', '), cover: cover, monthly: monthly, kind: kind };
   });
 }
 function deskManagerPage_(b, live) {
@@ -383,15 +384,22 @@ function deskManagerPage_(b, live) {
   if (c.status !== 'approved' || c.approvedVersion !== c.version) return { ok: false, reason: 'not_approved_yet', here: 'no', same: same };
   var mgr = deskManagerContact_(c, live);
   if (!mgr) { deskLog_(c.id, c.version, 'manager page', c.advisorContact, c.advisorName, c.client, '', c.mode, '', '', '', 'held', 'manager list not checked yet'); return { ok: false, reason: 'manager_not_wired', here: 'no', same: same }; }
-  var recs = deskRecs_(c), income = deskBand_(((c.data && c.data.fields) || {})['Monthly Income']);
-  var prem = recs.reduce(function (t, r) { return r.monthly != null ? t + r.monthly : t; }, 0), cover = recs.reduce(function (t, r) { return r.cover != null ? t + r.cover : t; }, 0);
+  var ff = (c.data && c.data.fields) || {}, recs = deskRecs_(c), income = deskVal_('money', ff['Monthly Income']);
+  var sum = function (k) { return recs.reduce(function (t, r) { return r.cover != null && r.kind === k ? t + r.cover : t; }, 0); };
+  var prem = recs.reduce(function (t, r) { return r.monthly != null ? t + r.monthly : t; }, 0), cover = sum('life'), ci = sum('ci');
+  var budget = deskVal_('budget', String(ff['House 19'] || '').replace(/^.*\(/, '').replace(/ a month\)$/, '')) || null;
+  var bm = String(ff['House 19'] || '').match(/\(\$([\d,]+) a month\)/); if (bm) budget = +bm[1].replace(/,/g, '');
+  /* NEEDS AND GAPS (27 Dec 2026, Ricky: "Add them"): the needs table from the form, so the manager sees the analysis before deciding. */
+  var needs = ['', '-0', '-1', '-2', '-3', '-4'].map(function (s) { return ff['Need' + s] ? '• ' + ff['Need' + s] + ': *' + ff['Value' + s] + '*' + (ff['Description' + s] ? ' (' + ff['Description' + s] + ')' : '') : ''; }).filter(String);
   var today = Utilities.formatDate(new Date(), 'America/Port_of_Spain', 'd MMM yyyy'), approvedDay = String(c.approvedOn || '').replace(/,.*$/, '');
   var lines = ['🏛 *ADVISOR DESK · MANAGER CHECK*' + (live ? '' : ' (TEST)'),
     c.client + ' approved their fact find ' + (approvedDay && approvedDay !== today ? 'on ' + approvedDay : 'today') + ' (version ' + c.version + ').',
     '👤 *Agent:* ' + (c.advisorName || 'not named'),
     '📋 *Recommended:* ' + (recs.length ? recs.map(function (r) { return r.text; }).join('; ') : 'none picked')];
-  if (income && prem) lines.push('📊 *Premium:* about ' + Math.round(prem / income * 100) + '% of monthly income');
-  if (income && cover) lines.push('🛡 *Cover:* about ' + Math.max(1, Math.round(cover / (income * 12))) + ' times yearly income');
+  if (needs.length) lines.splice(3, 0, '🎯 *Needs and gaps* (from the tapped answers)\n' + needs.join('\n'));
+  if (income && prem) lines.push('📊 *Premium:* about ' + Math.round(prem / income * 100) + '% of the client\'s monthly income' + (budget ? '; budget ' + deskMoney_(budget) + ' a month' + (prem > budget ? ' ⚠️ picks total ' + deskMoney_(prem) + ', over budget' : '') : ''));
+  if (income && cover) lines.push('🛡 *Life cover:* about ' + (cover / (income * 12)).toFixed(1) + ' times yearly income' + (ci ? '; serious illness ' + deskMoney_(ci) : ''));
+  else if (ci) lines.push('🛡 *Serious illness cover:* ' + deskMoney_(ci));
   lines.push('📎 The typed form and the agent\'s workings are below.');
   deskRioText_(mgr, lines.join('\n'));
   var sent = deskSendPdfFrom_(mgr, deskFinalData_(c), c, 'manager chat') && deskSendPdfFrom_(mgr, deskAddendumData_(c), c, 'manager chat addendum');
@@ -470,6 +478,20 @@ function deskBand_(t) {                          // a band's working value: midd
   if (nums.length >= 2) { var mid = (nums[0] + nums[1] + 1) / 2; var step = mid >= 100000 ? 5000 : mid >= 10000 ? 500 : 50; return Math.round(mid / step) * step; }
   return nums[0];
 }
+/* BAND VALUES (27 Dec 2026): one table, the same as the desk assistant's, so the form and the analysis agree. */
+var DESK_BANDS = {
+  age: [[/^18/, 25], [/^31/, 33], [/^36/, 38], [/^41/, 43], [/^46/, 48], [/^51/, 53], [/^56/, 58], [/^61/, 63], [/^66/, 68]],
+  money: [[/^under \$8,000/i, 6000], [/^\$8,000 to/i, 11500], [/^\$15,000 to/i, 20000], [/^\$25,000 to/i, 32000], [/^\$40,000 to/i, 50000], [/^\$40,000 or more/i, 45000], [/^\$60,000 or more/i, 70000]],
+  mortgage: [[/^(no|none)/i, 0], [/^under \$500/i, 250000], [/^\$500k/i, 750000], [/^\$1m/i, 1500000], [/^\$2m/i, 2500000]],
+  loans: [[/^(no|none)/i, 0], [/^under \$50/i, 25000], [/^\$50k/i, 125000], [/^\$200k/i, 350000], [/^\$500k or more/i, 600000]],
+  cover: [[/^under \$100/i, 50000], [/^\$100k/i, 175000], [/^\$250k/i, 375000], [/^\$500k/i, 750000], [/^\$1m/i, 1500000], [/^\$2m/i, 2500000]],
+  budget: [[/^under \$300/i, 250], [/^\$300 to/i, 450], [/^\$600 to/i, 800], [/^\$1,000 to/i, 1500], [/^\$2,000 to/i, 3000], [/^\$4,000 or more/i, 4000]]
+};
+function deskVal_(kind, t) {
+  t = deskClean_(t); if (!t || /^(-|not asked|prefer not)/i.test(t)) return null;
+  var row = (DESK_BANDS[kind] || []).filter(function (r) { return r[0].test(t); })[0];
+  return row ? row[1] : deskBand_(t);
+}
 function deskMoney_(x) { return x == null ? '' : '$' + Math.round(x).toLocaleString('en-US'); }
 function deskSaveFor_(fund, years, rate) {       // monthly saving at the start of each month to reach fund
   var r = rate / 12, n = Math.max(1, Math.round(years * 12));
@@ -537,13 +559,16 @@ function deskFormValues_(b) {
   var nisAmt = deskBand_(b.advisor_ff_nis_amt), penAmt = deskBand_(b.advisor_ff_pension_amt), savAmt = deskBand_(b.advisor_ff_ret_savings);
 
   var client = deskClean_(b.advisor_client_name);
-  var income = deskBand_(you.income), expenses = deskBand_(money.expenses), budget = deskBand_(money.budget);
-  var mort = deskBand_(money.mortgage) || 0, loans = deskBand_(money['other loans']) || 0;
-  var insured = /^yes/i.test(money['loans insured'] || '');
-  var ageMid = (function (t) { var n = String(t || '').match(/\d+/g); return n ? (n.length > 1 ? Math.round((+n[0] + +n[1]) / 2) : +n[0]) : null; })(you.age);
+  var income = deskVal_('money', you.income), expenses = deskVal_('money', money.expenses), budget = deskVal_('budget', money.budget);
+  var mort = deskVal_('mortgage', money.mortgage) || 0, loans = deskVal_('loans', money['other loans']) || 0;
+  var insured = /^yes/i.test(money['loans insured'] || ''), someInsured = /^some/i.test(money['loans insured'] || '');
+  var ageMid = deskVal_('age', you.age);
   var male = !/^f/i.test(you.sex || 'M');
   var partner = String(b.advisor_ff_partner || ''), kids = String(b.advisor_ff_children || '');
-  var dependants = !/^\s*(none|-|no)?\s*$/i.test(partner) || !/^\s*(none|-|no)?\s*$/i.test(kids);
+  var hasPartner = !/^\s*(none|-|no)?\s*$/i.test(partner), hasKids = !/^\s*(none|-|no)?\s*$/i.test(kids);
+  var pa = deskParse_(partner), kd = deskParse_(kids);
+  var otherDeps = kd['other dependants'] && !/^(no|none)/i.test(kd['other dependants']);
+  var dependants = hasPartner || hasKids || !!otherDeps;
   var f = {}, checks = [], missing = [], notes = [];
 
   /* page 1 */
@@ -559,16 +584,28 @@ function deskFormValues_(b) {
   var emp = String(you.employment || '');
   checks.push(/part/i.test(emp) ? 'CheckBox9' : /self/i.test(emp) ? 'CheckBox10' : /full|employed/i.test(emp) ? 'CheckBox8' : 'CheckBox11');
   var pols = [b.advisor_ff_policies, b.advisor_ff_pol2, b.advisor_ff_pol3, b.advisor_ff_pol4].map(deskClean_).filter(function (p) { return p && p !== '-'; });
-  var activeCover = 0;
+  /* Existing cover (27 Dec 2026): each policy comes as "Policy n: insurer, type, owner, individual or group, cover ..., premium/mo, status, keep or review". */
+  var activeCover = 0, activeCI = 0, groupCover = 0, polNotes = [];
   if (!pols.length || /^none/i.test(pols[0])) { f['Company'] = 'None'; f['Type of Plan'] = 'No existing insurance or pension'; }
   else pols.slice(0, 5).forEach(function (p, i) {
-    var o = deskParse_(p), sfx = i ? '-' + (i - 1) : '';
-    f['Company' + sfx] = o.company || o.insurer || 'See notes';
-    f['Type of Plan' + sfx] = o.plan || o.type || p.slice(0, 45);
-    var sa = deskBand_(o.cover || o['sum assured'] || ''); if (sa) { f['Sum Assured' + sfx] = deskMoney_(sa); if (!/health|medical|pension/i.test(p)) activeCover += sa; }
-    if (o.premium) f['Premium' + sfx] = o.premium;
-    if (o.mode) f['Mode' + sfx] = o.mode;
+    var sfx = i ? '-' + (i - 1) : '', parts = p.replace(/^policy\s*\d+:\s*/i, '').split(/,\s+/);
+    var o = deskParse_(p);
+    if (parts.length >= 5 && !/:/.test(parts[0])) o = { insurer: parts[0], type: parts[1], owner: parts[2], kind: parts[3],
+      cover: String(parts[4] || '').replace(/^cover\s*/i, ''), premium: String(parts[5] || '').replace(/\/mo$/, ''), status: parts[6] || '', action: parts[7] || '' };
+    f['Company' + sfx] = o.insurer || o.company || 'See notes';
+    f['Type of Plan' + sfx] = (o.type || o.plan || p.slice(0, 45)) + (/group/i.test(o.kind || '') ? ' (group at work)' : '');
+    var sa = deskVal_('cover', o.cover || o['sum assured'] || ''), active = !/lapsed|cancel|paid.?up/i.test(o.status || ''), own = !/partner|child/i.test(o.owner || 'Client');
+    if (sa) f['Sum Assured' + sfx] = deskMoney_(sa);
+    if (o.premium && !/paid by employer/i.test(o.premium)) f['Premium' + sfx] = o.premium + ' a month';
+    if (!sa || !own) return;
+    if (!active) { polNotes.push(o.type + ' with ' + o.insurer + ' is lapsed, so its ' + deskMoney_(sa) + ' is not counted: a review point.'); return; }
+    if (/critical|illness/i.test(o.type || '')) activeCI += sa;
+    else if (/mortgage|credit/i.test(o.type || '') && (insured || someInsured)) polNotes.push('Mortgage life of ' + deskMoney_(sa) + ' not counted again, as the loans are marked insured.');
+    else if (/term|whole|universal|mortgage|funeral|life/i.test(o.type || '') && !/health|medical|pension|annuity/i.test(o.type || '')) {
+      activeCover += sa; if (/group/i.test(o.kind || '')) groupCover += sa;
+    }
   });
+  if (groupCover) polNotes.push('Group cover of ' + deskMoney_(groupCover) + ' at work is counted, but it is lost on leaving the job.');
   /* page 3 */
   if (income != null) f['house 15'] = deskRange_(you.income, income);
   if (expenses != null) f['House 16'] = deskRange_(money.expenses, expenses);
@@ -588,29 +625,41 @@ function deskFormValues_(b) {
   } else missing.push('Assets (home, cash, investments)');
 
   /* page 4: life */
-  var years = dependants ? 15 : 0;
-  var debtNeed = insured ? 0 : mort + loans;
-  var incomeNeed = dependants && expenses ? expenses * 12 * years : 0;
-  var need = debtNeed + incomeNeed + DESK_FINAL_EXPENSES;
+  /* Life need, the desk assistant's method (27 Dec 2026): years by the youngest child, education, debts, the client's share of income. */
+  var yk = String(kd.youngest || ''), years = hasKids ? (/under 5/i.test(yk) ? 18 : /^5/.test(yk) ? 14 : /^10/.test(yk) ? 9 : /^15/.test(yk) ? 5 : /over 18/i.test(yk) ? 3 : 14)
+    : (hasPartner || /couple/i.test(you.household || '') ? 15 : 0);
+  if (otherDeps) years += 3;
+  var nKids = hasKids ? (+String(kd.children || '').match(/\d+/) || 1) : 0;
+  var schoolKids = /over 18/i.test(yk) ? 0 : (/over 18/i.test(kd.eldest || '') ? Math.max(1, nKids - 1) : nKids);
+  var edu = String(kd.education || ''), eduEach = /gate/i.test(edu) ? 105000 : /abroad/i.test(edu) ? 1280000 : 210000;
+  var eduNeed = schoolKids * eduEach;
+  var debtNeed = insured ? 0 : someInsured ? (mort + loans) / 2 : mort + loans;
+  var incomeNeed = expenses ? expenses * 12 * years : 0;
+  var household = debtNeed + incomeNeed + eduNeed;
+  var pInc = hasPartner ? (/not working|no income/i.test((pa.employment || '') + ' ' + (pa.income || '')) ? 0 : deskVal_('money', pa.income)) : 0;
+  var share = !hasPartner ? 1 : (income != null && pInc != null && income + pInc > 0 ? income / (income + pInc) : 0.5);
+  var need = household * share + DESK_FINAL_EXPENSES;
   var gap = Math.max(0, need - activeCover), insNeed = Math.ceil(gap / 50000) * 50000;
-  f['Text50'] = deskMoney_(debtNeed) + (insured ? ' (loans insured at death)' : '');
-  f['Text51'] = deskMoney_(incomeNeed) + (dependants ? ' (' + years + ' years of expenses)' : ' (no dependants)');
-  f['Text52'] = dependants ? 'Advisor to confirm' : '$0';
+  f['Text50'] = deskMoney_(debtNeed) + (insured ? ' (loans insured at death)' : someInsured ? ' (half, as some loans are insured)' : '');
+  f['Text51'] = deskMoney_(incomeNeed) + (years ? ' (' + years + ' years of expenses)' : ' (no dependants)');
+  f['Text52'] = eduNeed ? deskMoney_(eduNeed) + ' (' + schoolKids + ' x ' + deskMoney_(eduEach) + ')' : '$0';
   f['Text53'] = '$0'; f['Text54'] = deskMoney_(DESK_FINAL_EXPENSES) + ' final expenses';
-  f['Text56'] = deskMoney_(need); f['Text57'] = deskMoney_(activeCover); f['Text58'] = '$0 (not deducted)';
+  f['Text56'] = deskMoney_(need) + (share < 1 ? ' (' + Math.round(share * 100) + '% share of income)' : '');
+  f['Text57'] = deskMoney_(activeCover); f['Text58'] = '$0 (not deducted)';
   f['Text109'] = deskMoney_(insNeed) + ' (rounded up)';
-  if (dependants) missing.push('Education costs and years of support');
+  if (hasKids && !kd.education) missing.push('Education plans for the children');
 
   /* page 4: retirement, income first */
-  var retAge = ex.retage || 65, pct = (ex.retpct || 70) / 100;
-  var yrs = ageMid != null ? Math.max(1, retAge - ageMid) : null;
+  var retAge = ex.retage || (ageMid >= 56 && ageMid <= 60 ? 68 : 65), pct = (ex.retpct || 70) / 100;
+  var spia = ageMid != null && (ageMid >= 61 || retAge - ageMid < 3);
+  var yrs = ageMid != null && !spia ? retAge - ageMid : null, fund = 0, fundGap = 0, s5 = 0, s3 = 0;
   var rate = DESK_ANNUITY[(male ? 'M' : 'F') + (retAge >= 68 ? 68 : 65)];
   var retLines = [];
   if (income != null && yrs) {
     var factor = Math.pow(1.03, yrs), today = income * pct, atRet = today * factor;
     var less = (nisAmt || 0) + (penAmt || 0), gapInc = Math.max(0, atRet - less);
-    var fund = gapInc / rate * 1000, fundGap = Math.max(0, fund - (savAmt || 0));
-    var s5 = deskSaveFor_(fundGap, yrs, 0.05), s3 = deskSaveFor_(fundGap, yrs, 0.03);
+    fund = gapInc / rate * 1000; fundGap = Math.max(0, fund - (savAmt || 0));
+    s5 = deskSaveFor_(fundGap, yrs, 0.05); s3 = deskSaveFor_(fundGap, yrs, 0.03);
     f['Text110'] = deskMoney_(income) + ' a month';
     f['Text111'] = Math.round(pct * 100) + '% = ' + deskMoney_(today) + ' a month' + (ex.retpct ? '' : ' (standard)');
     f['Text112'] = yrs + ' (age ' + ageMid + ' to ' + retAge + ')';
@@ -623,7 +672,8 @@ function deskFormValues_(b) {
     if (savAmt) lessTxt.push('savings ' + deskMoney_(savAmt));
     var unsure = [['NIS', b.advisor_ff_nis_amt, ex.nis], ['work pension', b.advisor_ff_pension_amt, ex.pension], ['savings', b.advisor_ff_ret_savings, null]]
       .filter(function (x) { return /not sure/i.test(String(x[1] || '')) || (!x[1] && /not sure/i.test(String(x[2] || ''))); }).map(function (x) { return x[0]; });
-    f['Text64'] = (lessTxt.length ? lessTxt.join(', ') : (unsure.length ? 'Nothing taken off' : 'None recorded')) + (unsure.length ? '; not sure: ' + unsure.join(', ') : '');
+    var tappedYes = [['NIS', ex.nis], ['work pension', ex.pension]].filter(function (x) { return /^yes/i.test(String(x[1] || '')); }).map(function (x) { return x[0]; });
+    f['Text64'] = (lessTxt.length ? lessTxt.join(', ') : unsure.length ? 'Nothing taken off' : tappedYes.length ? tappedYes.join(' and ') + ': yes, amounts not asked, nothing taken off' : 'None recorded') + (unsure.length ? '; not sure: ' + unsure.join(', ') : '');
     f['Text65'] = deskMoney_(fundGap) + ': save ' + deskMoney_(s5) + ' a month at 5%';
     retLines.push('Retirement: ' + Math.round(pct * 100) + '% of ' + deskMoney_(income) + ' = ' + deskMoney_(today) + ' a month x ' + factor.toFixed(3) +
       ' (3% inflation, ' + yrs + ' years) = ' + deskMoney_(atRet) + ' a month at ' + retAge + '.' +
@@ -633,23 +683,28 @@ function deskFormValues_(b) {
       ' Saving ' + deskMoney_(s5) + ' a month at 5% growth or ' + deskMoney_(s3) + ' at 3%. Illustration only, not a guaranteed pension.');
     if (unsure.length) retLines.push('Not sure about ' + unsure.join(' and ') + ', so nothing was taken off for ' + (unsure.length > 1 ? 'them' : 'it') + '.');
     if (retAge !== 65 && retAge !== 68) retLines.push('Annuity rate for age ' + (retAge >= 68 ? 68 : 65) + ' used; advisor to confirm the rate at ' + retAge + '.');
-    if (!ex.retage) missing.push('Retirement age and income wanted (65 and 70% used)');
+    if (!ex.retage) missing.push('Retirement age and income wanted (' + retAge + ' and 70% used)');
     if (nisAmt == null && penAmt == null) missing.push('NIS and work pension amounts');
-  } else missing.push('Income and age band for the retirement figures');
+  } else if (spia) retLines.push('Retirement: age ' + ageMid + (ex.retage ? ', retiring at ' + retAge : '') + ', so a single-premium annuity at retirement fits better than a monthly saving plan. No monthly saving is shown.');
+  else missing.push('Income and age band for the retirement figures');
 
   /* page 4: future needs, in the client's priority order */
   var pri = String(money.priorities || '').split(/\s*,\s*/).filter(String);
-  var rows = [];
+  /* Serious illness, the assistant's method: income x 12 x 10 (to 55), 7 (56 to 60), 5 (61 to 65), cap $10M, less active cover. */
+  var ciYears = ageMid == null || ageMid <= 55 ? 10 : ageMid <= 60 ? 7 : ageMid <= 65 ? 5 : 0;
+  var ciNeed = income && ciYears ? Math.max(0, Math.min(10000000, income * 12 * ciYears) - activeCI) : 0;
+  var rows = [], seen = {}, add = function (r) { if (!seen[r[0]]) { seen[r[0]] = 1; rows.push(r); } };
   pri.forEach(function (p) {
-    if (/family|home|protect/i.test(p)) rows.push(['Life cover', 'Family and debts at death', deskMoney_(insNeed), 'Now']);
-    else if (/retire/i.test(p) && fund) rows.push(['Retirement income', Math.round(pct * 100) + '% of income from ' + retAge + ', 3% inflation', deskMoney_(fundGap), yrs + ' years']);
-    else if (/illness|critical/i.test(p) && income) rows.push(['Serious illness', '10 years of income if diagnosed', deskMoney_(income * 120), 'Now']);
-    else if (/educat/i.test(p)) rows.push(['Education', 'Children\'s education', 'Advisor to confirm', 'Before university']);
-    else if (/health/i.test(p)) rows.push(['Health costs', 'Medical plan to compare', 'To compare', 'Now']);
-    else if (/accident|income/i.test(p) && income) rows.push(['Loss of income', 'Income if an accident stops work', deskMoney_(income) + ' a month', 'Now']);
-    else if (/sav/i.test(p)) rows.push(['Savings', 'Regular saving', 'Advisor to confirm', 'Ongoing']);
+    if (/family|home|protect/i.test(p)) add(['Life cover', 'Family and debts at death, less cover held', deskMoney_(insNeed), 'Now']);
+    else if (/retire/i.test(p) && fund) add(['Retirement income', 'Fund needed at ' + retAge + ' for ' + Math.round(pct * 100) + '% of income, 3% inflation', deskMoney_(fundGap), yrs + ' years']);
+    else if (/retire/i.test(p) && spia) add(['Retirement income', 'Annuity at retirement', 'Advisor to quote', 'At retirement']);
+    else if (/illness|critical/i.test(p) && income && ciYears) add(['Serious illness', ciYears + ' years of income if diagnosed' + (activeCI ? ', less cover held' : ''), deskMoney_(ciNeed), 'Now']);
+    else if (/educat/i.test(p)) add(['Education', schoolKids ? schoolKids + ' child' + (schoolKids > 1 ? 'ren' : '') + ' at ' + deskMoney_(eduEach) + ' each' : 'Children\'s education', eduNeed ? deskMoney_(eduNeed) : 'Advisor to confirm', 'Before university']);
+    else if (/health/i.test(p)) add(['Health costs', 'Medical plan to compare', 'To compare', 'Now']);
+    else if (/accident|income|disab/i.test(p) && income) add(['Loss of income', 'Up to 75% of income for up to 24 months (sickness or accident)', deskMoney_(income * 0.75) + ' a month', 'Now']);
+    else if (/sav/i.test(p)) add(['Savings', 'Regular saving', 'Advisor to confirm', 'Ongoing']);
   });
-  if (/under 3/i.test(money['emergency fund'] || '') && expenses) rows.push(['Emergency fund', '3 months of expenses', deskMoney_(expenses * 3), '12 months']);
+  if (/^(none|under 3)/i.test(money['emergency fund'] || '') && expenses) add(['Emergency fund', '3 months of expenses', deskMoney_(expenses * 3), '12 months']);
   rows.slice(0, 6).forEach(function (r, i) { var s = i ? '-' + (i - 1) : ''; f['Need' + s] = r[0]; f['Description' + s] = r[1]; f['Value' + s] = r[2]; f['Timeframe' + s] = r[3]; });
   if (/^yes/i.test(ex.medical || '')) f['Medical Condition'] = 'Yes: advisor records details in person';
   else if (quick) missing.push('Medical history (not asked on WhatsApp; record it in person)');
@@ -663,6 +718,13 @@ function deskFormValues_(b) {
     f[recNo ? 'Priority-' + (recNo - 1) : 'Priority'] = String(recNo + 1);
     f[recNo ? 'Need-5-' + (recNo - 1) : 'Need-5'] = (o.need || '') + (o['for'] ? ' (' + o['for'].toLowerCase() + ')' : '');
     f['Advisors Recommendation' + s] = plan; f['Options Selected' + s] = plan; f['Reasons for Choice' + s] = o.reason || '';
+    if (/pension|retire|annuity|life secure|lifestyle|tophat/i.test((o.need || '') + ' ' + (o.plan || ''))) {
+      var pm = String(o.premium || ''), pv = +((pm.replace(/,/g, '').match(/\d+(?:\.\d+)?/) || [0])[0]);
+      var annual = /annual|year/i.test(pm) ? pv : /quarter/i.test(pm) ? pv * 4 : /half|semi/i.test(pm) ? pv * 2 : pv * 12;
+      var ded = Math.min(annual, 60000), room = income ? Math.max(0, income * 12 - 90000) : 0, save = Math.round(Math.min(ded, room) * 0.25);
+      notes.push('Pension tax (estimate, current law): ' + deskMoney_(annual) + ' a year in, up to ' + deskMoney_(ded) + ' deductible (the $60,000 limit is shared with 70% of NIS; advisor confirms room), saving about ' +
+        deskMoney_(save) + ' a year at 25%' + (save < ded * 0.25 ? ', less because only income above $7,500 a month is taxed' : '') + '.');
+    }
     if (/critical|illness/i.test(o.need || '') && !/rejuvenator|critical/i.test(o.plan || '')) notes.push('Check before submitting: recommendation ' + (recNo + 1) + ' is for a ' + o.need.toLowerCase() + ' need, but the plan chosen is ' + o.plan + '.');
     recNo++;
   });
@@ -675,12 +737,16 @@ function deskFormValues_(b) {
   var lines = [
     'Draft from the Insurance Advisor Desk, from the advisor\'s tapped answers on ' + Utilities.formatDate(new Date(), DESK.TZ, 'd MMM yyyy') + ' (' + (quick ? 'quick review' : 'full fact find') + '). Ranges are as tapped; single figures (needs, surplus, retirement) use the middle of each range, for the advisor to confirm.',
     who + '. Income about ' + deskMoney_(income) + ' a month; expenses about ' + deskMoney_(expenses) + (budget ? '; budget ' + deskMoney_(budget) + ' a month' : '') + '.',
-    'Life: ' + (insured && (mort || loans) ? 'loans of about ' + deskMoney_(mort + loans) + ' are insured at death' : 'debts of ' + deskMoney_(mort + loans)) + (dependants ? ', ' + years + ' years of expenses for dependants' : ' and there are no dependants') +
-      ', plus final expenses: need ' + deskMoney_(need) + ', less cover of ' + deskMoney_(activeCover) + ', rounded to ' + deskMoney_(insNeed) + '.'
-  ].concat(retLines, notes, ['Premiums are as quoted by the advisor from Guardian and are subject to underwriting.']);
+    'Life: debts to clear ' + deskMoney_(debtNeed) + (insured ? ' (loans insured at death)' : someInsured ? ' (half of ' + deskMoney_(mort + loans) + ', some insured)' : '') +
+      ' + expenses ' + deskMoney_(expenses || 0) + ' x 12 x ' + years + ' years = ' + deskMoney_(incomeNeed) + (eduNeed ? ' + education ' + deskMoney_(eduNeed) : '') +
+      ' = ' + deskMoney_(household) + (share < 1 ? ', client\'s share ' + Math.round(share * 100) + '% of household income = ' + deskMoney_(household * share) : '') +
+      '; plus final expenses ' + deskMoney_(DESK_FINAL_EXPENSES) + ' = ' + deskMoney_(need) + ', less life cover held of ' + deskMoney_(activeCover) + ', rounded up to ' + deskMoney_(insNeed) + '.',
+    income && ciYears ? 'Serious illness: ' + deskMoney_(income) + ' x 12 x ' + ciYears + ' years' + (activeCI ? ', less cover held of ' + deskMoney_(activeCI) : '') + ' = ' + deskMoney_(ciNeed) + ' (capped at $10,000,000 across all insurers).' : '',
+    income ? 'Loss of income: up to 75% of ' + deskMoney_(income) + ' = ' + deskMoney_(income * 0.75) + ' a month for up to 24 months; a year off work costs ' + deskMoney_(income * 12) + '.' : ''
+  ].concat(polNotes, retLines, notes, ['Premiums are as quoted by the advisor from Guardian and are subject to underwriting.']);
   /* The Notes box on page 5 stays empty on every copy a client can receive: the workings go in the advisor-only addendum. */
   var addendum = ['# Client: ' + (client || 'not named'), 'Agent: ' + deskClean_(b.advisorName) + (agentCode ? ' (' + agentCode + ')' : ''), '',
-    '# How the figures were worked out'].concat(lines, ['', '# Still to collect before signing'], missing.map(function (x) { return '- ' + x; }));
+    '# How the figures were worked out'].concat(lines.filter(String), ['', '# Still to collect before signing'], missing.map(function (x) { return '- ' + x; }));
   var summary = [
     client + ': ' + who + '.',
     'Income ' + deskMoney_(income) + ' a month, expenses ' + deskMoney_(expenses) + '.',
