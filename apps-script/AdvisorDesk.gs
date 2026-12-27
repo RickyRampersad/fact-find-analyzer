@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27f',
+  VERSION: '2026-12-27g',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -40,7 +40,7 @@ var DESK = {
   TEST_CONTACTS: '571301696',
   TEST_TO: 'ricky.rampersad@myguardiangroup.com',
   RIO: 'https://api.respond.io/v2',
-  HELP868_WA: '',                                  // HELP 868's own WhatsApp number, digits only (e.g. 1868...), for the client link; property HELP868_WA_NUMBER wins
+  HELP868_WA: '18684357868',                                  // HELP 868's own WhatsApp number, digits only (e.g. 1868...), for the client link; property HELP868_WA_NUMBER wins
   CLIENT_LINK_DAYS: 7,                              // a client link works for this many days
   APPROVAL_FIELD: 'advisor_approval_case',          // setting it starts the client approval workflow in respond.io
   SHEET_DEFAULT: '1iytBbnETQFRmkveDSxadjsAfN07aMTW9E2slcA5qaWI',
@@ -267,14 +267,17 @@ function deskPreview_(b, live) {
   c.clientSummary = deskClientSummary_(b);
   deskSaveCase_(c);
 
-  var pdf = deskPdfBlob_(c, 'advisor email');                  // through the same one-time address, used here once
-  var file = deskFolder_().createFile(pdf.copyBlob().setName(tag + c.data.name));   // private record copy, no sharing set
-  var wa = deskSendPdf_(advisor, c, 'advisor chat');
   /* ADVISOR-ONLY ADDENDUM (26 Dec 2026, Ricky): the agent and the agent's direct manager only. Built from c.addendum,
-     which no client path reads: the client's WhatsApp, the client's email and the DocuSign copy all use c.data. */
-  var add = deskAddendumData_(c), addPdf = null, waAdd = false;
-  try { addPdf = deskPdfBlobFrom_(add, c, 'advisor email addendum'); } catch (err) { Logger.log('addendum: %s', err); }
-  waAdd = deskSendPdfFrom_(advisor, add, c, 'advisor chat addendum');
+     which no client path reads: the client's WhatsApp, the client's email and the DocuSign copy all use c.data.
+     SPEED (27 Dec 2026): the four files (form and addendum, for the email and for the chat) are made at the same time. */
+  var add = deskAddendumData_(c);
+  var got = deskPdfMany_(c, [{ data: c.data, via: 'advisor email', blob: true }, { data: c.data, via: 'advisor chat' },
+                             { data: add, via: 'advisor email addendum', blob: true }, { data: add, via: 'advisor chat addendum' }]);
+  var pdf = got[0].blob;
+  if (!pdf) throw new Error('The form could not be filled.');
+  var wa = deskSendPdfUrl_(advisor, got[1].url);
+  var addPdf = got[2].blob, waAdd = deskSendPdfUrl_(advisor, got[3].url);
+  var file = deskFolder_().createFile(pdf.copyBlob().setName(tag + c.data.name));   // private record copy, no sharing set
   var to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO;
   var manager = deskManager_(c.advisorName);
   if (to) MailApp.sendEmail({ to: to, subject: tag + 'Fact find draft for ' + client, htmlBody: deskAdvisorEmail_(c, live) +
@@ -508,7 +511,8 @@ function deskManagerPage_(b, live) {
   else if (ci) lines.push('🛡 *Serious illness cover:* ' + deskMoney_(ci));
   lines.push('📎 The typed form and the agent\'s workings are below.');
   deskRioText_(mgr, lines.join('\n'));
-  var sent = deskSendPdfFrom_(mgr, deskFinalData_(c), c, 'manager chat') && deskSendPdfFrom_(mgr, deskAddendumData_(c), c, 'manager chat addendum');
+  var mg = deskPdfMany_(c, [{ data: deskFinalData_(c), via: 'manager chat' }, { data: deskAddendumData_(c), via: 'manager chat addendum' }]);
+  var sent = deskSendPdfUrl_(mgr, mg[0].url) && deskSendPdfUrl_(mgr, mg[1].url);
   c.managerContact = mgr; c.managerPageVersion = c.version; c.managerPageAt = Date.now(); deskSaveCase_(c);
   deskProps_().setProperty('deskmgr_' + mgr, c.id + '.v' + c.version);
   deskLog_(c.id, c.version, 'manager page', c.advisorContact, c.advisorName, c.client, mgr, c.mode, '', '', 'WhatsApp', sent ? 'ok' : 'pdf not sent', '');
@@ -897,6 +901,33 @@ function deskPdfBlobFrom_(data, c, via) {
   return res.getBlob().setName(data.tag + data.name);
 }
 
+/* SPEED (27 Dec 2026): several files made at the same time. Each job is { data, via, blob }: a blob job collects the file
+   (for an email), a chat job asks the site for its ready copy (for WhatsApp). Every job has its own one-time address. */
+function deskPdfMany_(c, jobs) {
+  var reqs = jobs.map(function (j) {
+    j.url = deskPdfUrl_(deskToken_(c, j.via, j.data), c, j.data);
+    return { url: j.url, method: j.blob ? 'get' : 'post', muteHttpExceptions: true, followRedirects: true };
+  });
+  var res = UrlFetchApp.fetchAll(reqs);
+  return jobs.map(function (j, i) {
+    var r = res[i], code = r.getResponseCode(), out = { url: j.url, ok: code === 200, blob: null };
+    if (j.blob) {
+      var h = r.getHeaders() || {}, type = String(h['Content-Type'] || h['content-type'] || '');
+      if (code === 200 && type.indexOf('pdf') > -1) out.blob = r.getBlob().setName(j.data.tag + j.data.name);
+      else Logger.log('desk-pdf %s: %s', j.via, code);
+    } else if (code !== 200) Logger.log('desk-pdf ready copy %s: %s', j.via, code);
+    return out;
+  });
+}
+function deskSendPdfUrl_(contactId, url) {
+  for (var i = 0; i < 2; i++) {
+    var r = deskRio_('post', '/contact/id:' + encodeURIComponent(contactId) + '/message',
+      { message: { type: 'attachment', attachment: { type: 'file', url: url } } });
+    if (r && (r.messageId || r.id)) return true;
+    Utilities.sleep(3000);
+  }
+  return false;
+}
 function deskSendPdf_(contactId, c, via) { return deskSendPdfFrom_(contactId, c.data, c, via); }
 function deskSendPdfFrom_(contactId, data, c, via) {
   /* WhatsApp checks the address before it collects the file and gives up on a slow answer, so the site first
@@ -923,12 +954,13 @@ function deskFinalData_(c) {
 function deskSendFinal_(c, live) {
   var fin = deskFinalData_(c), to = live ? c.advisorEmail : deskProp_('ADVISOR_DESK_TEST_TO') || DESK.TEST_TO, ok = false;
   try {
-    var pdf = deskPdfBlobFrom_(fin, c, 'advisor email final');
-    if (to) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + 'Approved: fact find for DocuSign, ' + c.client,
+    var fg = deskPdfMany_(c, [{ data: fin, via: 'advisor chat final' }, { data: fin, via: 'advisor email final', blob: true }]);
+    ok = deskSendPdfUrl_(c.advisorContact, fg[0].url);          // the chat copy first: the agent sees it a few seconds sooner
+    var pdf = fg[1].blob;
+    if (to && pdf) MailApp.sendEmail({ to: to, subject: (live ? '' : 'TEST ') + 'Approved: fact find for DocuSign, ' + c.client,
       htmlBody: '<p>' + deskEsc_(c.client) + ' approved version ' + c.version + ', and your direct manager approved it. The typed Guardian fact find for DocuSign is attached, with no draft marks.</p>' +
         '<p>Send this one form to ' + deskEsc_(c.client) + ' through DocuSign. If anything changes now, it needs a fresh approval.</p><p>Insurance Advisor Desk<br>Ricky Rampersad Branch</p>',
       attachments: [pdf], name: 'Insurance Advisor Desk' });
-    ok = deskSendPdfFrom_(c.advisorContact, fin, c, 'advisor chat final');
   } catch (err) { Logger.log('final copy: %s', err); }
   return ok;
 }
