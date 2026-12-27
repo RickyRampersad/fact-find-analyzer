@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27e',
+  VERSION: '2026-12-27f',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -185,7 +185,7 @@ function deskWebhook_(e) {
       deskProps_().setProperty('ffclient_' + contact, cc[0]);
       var cn = deskClean_([who.firstName, who.lastName].join(' ')).split(/\s+/)[0] || 'there';
       deskRioText_(contact, '🏛️ *RICKY RAMPERSAD BRANCH · ADVISOR DESK*\nHello ' + cn + '. ' + (inv.agentName || 'Your agent') + ' asked us to help you with a short needs check for your Guardian Life planning.\n\n' +
-        '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.');
+        '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.\n\nIt takes about 3 minutes, all taps. Here is the first question.');
       return deskOut_({ ok: true, agent_name: inv.agentName || 'your agent' });
     }
     if (action === 'client_done' || action === 'client_stalled') {
@@ -205,13 +205,16 @@ function deskWebhook_(e) {
         { name: 'advisor_client_name', value: clientName }, { name: 'advisor_client_email', value: '' }, { name: 'advisor_rec_n', value: '0' },
         { name: 'advisor_rec1', value: '' }, { name: 'advisor_rec2', value: '' }, { name: 'advisor_rec3', value: '' }, { name: 'advisor_rec4', value: '' },
         { name: 'advisor_change_note', value: '' }, { name: 'advisor_ff_nis_amt', value: '' }, { name: 'advisor_ff_pension_amt', value: '' }, { name: 'advisor_ff_ret_savings', value: '' }]);
-      if (!deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: copy })) return deskOut_({ ok: false, reason: 'agent_save_failed' });
+      if (!deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: copy })) {
+        deskRioText_(contact, 'Sorry, your answers did not reach ' + (inv2.agentName || 'your agent') + ' just now. Please send the same link message again in a few minutes.');
+        return deskOut_({ ok: false, reason: 'agent_save_failed' });
+      }
       inv2.done = Date.now(); deskProps_().setProperty('ffinv_' + code2, JSON.stringify(inv2)); deskProps_().deleteProperty('ffclient_' + contact);
       var mins = inv2.started ? Math.max(1, Math.round((inv2.done - inv2.started) / 60000)) : '';
       deskRioText_(agent, '📋 FACT FIND ANSWERS (from ' + clientName + ', by WhatsApp, ' + code2 + (mins ? ', ' + mins + ' min' : '') + ')\n' +
         '1. Your client: ' + clientName + ' (email not asked)\n' +
         '2. Client: ' + copy[0].value + '\n3. Partner: ' + copy[1].value + '\n4. Children: ' + copy[2].value + '\n5. Existing policies: ' + copy[3].value +
-        '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, replacement, medical.');
+        '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, whether any policy is being replaced, medical' + (/not sure/i.test(copy[3].value) ? ', what cover they already hold' : '') + '.');
       deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: [{ name: 'advisor_ff_ready', value: code2 + '.' + Date.now() }] });
       return deskOut_({ ok: true, same: agent === String(contact) ? 'true' : 'false' });
     }
@@ -651,6 +654,7 @@ function deskManager_(advisorName) {
 
 function deskFormValues_(b) {
   var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money);
+  if (/^just me/i.test(you.household || '')) you.household = 'Single'; else if (/partner/i.test(you.household || '')) you.household = 'Couple';
   var quick = !/full/i.test(String(b.advisor_ff_mode || ''));
   var ex = {}, exRaw = String(b.advisor_ff_extras || '');
   if (!/not asked/i.test(exRaw)) {
@@ -668,7 +672,7 @@ function deskFormValues_(b) {
   var ageMid = deskVal_('age', you.age);
   var male = !/^f/i.test(you.sex || 'M');
   var partner = String(b.advisor_ff_partner || ''), kids = String(b.advisor_ff_children || '');
-  var hasPartner = !/^\s*(none|-|no)?\s*$/i.test(partner), hasKids = !/^\s*(none|-|no)?\s*$/i.test(kids);
+  var hasPartner = !/^\s*(none|-|no)?\s*$/i.test(partner), hasKids = !/^\s*(none|-|no)?\s*$/i.test(kids) && !/^\s*other dependants/i.test(kids);
   var pa = deskParse_(partner), kd = deskParse_(kids);
   var otherDeps = kd['other dependants'] && !/^(no|none)/i.test(kd['other dependants']);
   var dependants = hasPartner || hasKids || !!otherDeps;
@@ -689,7 +693,8 @@ function deskFormValues_(b) {
   var pols = [b.advisor_ff_policies, b.advisor_ff_pol2, b.advisor_ff_pol3, b.advisor_ff_pol4].map(deskClean_).filter(function (p) { return p && p !== '-'; });
   /* Existing cover (27 Dec 2026): each policy comes as "Policy n: insurer, type, owner, individual or group, cover ..., premium/mo, status, keep or review". */
   var activeCover = 0, activeCI = 0, groupCover = 0, polNotes = [];
-  if (!pols.length || /^none/i.test(pols[0])) { f['Company'] = 'None'; f['Type of Plan'] = 'No existing insurance or pension'; }
+  if (pols.length && /^not sure/i.test(pols[0])) { f['Company'] = 'Not sure'; f['Type of Plan'] = 'Client not sure if they hold cover'; missing.push('Existing cover: the client was not sure, so none is counted; confirm what they hold'); }
+  else if (!pols.length || /^none/i.test(pols[0])) { f['Company'] = 'None'; f['Type of Plan'] = 'No existing insurance or pension'; }
   else pols.slice(0, 5).forEach(function (p, i) {
     var sfx = i ? '-' + (i - 1) : '', parts = p.replace(/^policy\s*\d+:\s*/i, '').split(/,\s+/);
     var o = deskParse_(p);
@@ -700,6 +705,7 @@ function deskFormValues_(b) {
     var sa = deskVal_('cover', o.cover || o['sum assured'] || ''), active = !/lapsed|cancel|paid.?up/i.test(o.status || ''), own = !/partner|child/i.test(o.owner || 'Client');
     if (sa) f['Sum Assured' + sfx] = deskMoney_(sa);
     if (o.premium && !/paid by employer/i.test(o.premium)) f['Premium' + sfx] = o.premium + ' a month';
+    if (sa && /not given/i.test(o.type || '')) polNotes.push('Existing cover of ' + deskMoney_(sa) + ' is the client\'s rough answer: counted as life cover, but the insurer, type and status are still to confirm.');
     if (!sa || !own) return;
     if (!active) { polNotes.push(o.type + ' with ' + o.insurer + ' is lapsed, so its ' + deskMoney_(sa) + ' is not counted: a review point.'); return; }
     if (/critical|illness/i.test(o.type || '')) activeCI += sa;
@@ -792,7 +798,7 @@ function deskFormValues_(b) {
   else missing.push('Income and age band for the retirement figures');
 
   /* page 4: future needs, in the client's priority order */
-  var pri = String(money.priorities || '').split(/\s*,\s*/).filter(String);
+  var pri = String(money.priorities || '').split(/\s*,\s*/).filter(function (p, i, all) { return p && !/^nothing/i.test(p) && all.indexOf(p) === i; });
   /* Serious illness, the assistant's method: income x 12 x 10 (to 55), 7 (56 to 60), 5 (61 to 65), cap $10M, less active cover. */
   var ciYears = ageMid == null || ageMid <= 55 ? 10 : ageMid <= 60 ? 7 : ageMid <= 65 ? 5 : 0;
   var ciNeed = income && ciYears ? Math.max(0, Math.min(10000000, income * 12 * ciYears) - activeCI) : 0;
@@ -812,7 +818,7 @@ function deskFormValues_(b) {
   var star = function (re) { return pri.some(function (p) { return re.test(p); }) ? ' ★' : ''; }, gaps = [];
   if (insNeed > 0) gaps.push('Life cover' + star(/family|home|protect/i) + ': *' + deskMoney_(insNeed) + '* (family and debts at death, less cover held)');
   if (income && ciYears) gaps.push('Serious illness' + star(/illness|critical/i) + ': *' + deskMoney_(ciNeed) + '* (' + ciYears + ' years of income' + (activeCI ? ', less cover held' : '') + ')');
-  if (income && (ageMid == null || ageMid <= 65)) gaps.push('Loss of income' + star(/accident|disab|loss of income|income protect/i) + ': *' + deskMoney_(income * 0.75) + ' a month* (75% of income, up to 24 months)');
+  if (income && (ageMid == null || ageMid <= 65)) gaps.push('Loss of income' + star(/accident|disab|loss of income|income protect|can.?t work/i) + ': *' + deskMoney_(income * 0.75) + ' a month* (75% of income, up to 24 months)');
   if (fund) gaps.push('Retirement income' + star(/retire/i) + ': *' + deskMoney_(fundGap) + '* (fund needed at ' + retAge + ' for ' + Math.round(pct * 100) + '% of income)');
   else if (spia) gaps.push('Retirement income' + star(/retire/i) + ': annuity at retirement, advisor to quote');
   if (eduNeed) gaps.push('Education' + star(/educat/i) + ': *' + deskMoney_(eduNeed) + '* (' + schoolKids + ' child' + (schoolKids > 1 ? 'ren' : '') + ')');
@@ -841,7 +847,8 @@ function deskFormValues_(b) {
     recNo++;
   });
   if (deskClean_(b.advisor_rec4) && deskClean_(b.advisor_rec4) !== '-') notes.push('Recommendation 4: ' + deskClean_(b.advisor_rec4) + ' (the form has room for 3).');
-  checks.push(/^yes/i.test(money.replacing || '') ? 'CheckBox40' : 'CheckBox41');
+  if (/^yes/i.test(money.replacing || '')) checks.push('CheckBox40'); else if (/^no\b/i.test(money.replacing || '')) checks.push('CheckBox41');
+  else missing.push('Replacement: not asked yet (ask whether any policy is being replaced)');
   checks.push('Iwe wish to disclose all information requested in');
 
   missing = ['Date of birth', 'ID number (the client enters it at DocuSign, never in WhatsApp)', 'Address', 'Beneficiaries'].concat(missing);
@@ -1013,6 +1020,7 @@ function deskChangedText_(c, note) {
 
 function deskClientSummary_(b) {
   var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money);
+  if (/^just me/i.test(you.household || '')) you.household = 'Single'; else if (/partner/i.test(you.household || '')) you.household = 'Couple';
   var told = [
     [you.household, you.age ? 'age ' + you.age : '', /^no/i.test(you.tobacco || '') ? 'non-smoker' : (you.tobacco ? 'smoker' : '')].filter(String).join(', '),
     you.income ? 'Monthly income: ' + deskRange_(you.income) : '',
