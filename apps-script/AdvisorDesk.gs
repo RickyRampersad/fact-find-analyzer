@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27b',
+  VERSION: '2026-12-27d',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -121,8 +121,40 @@ function deskWebhook_(e) {
       deskRioText_(contact, '✏️ *Edit*' + (ec ? ' (' + ec.client + ', version ' + ec.version + ')' : '') + '\n' +
         (asked ? '*' + first + ' asked for:*\n' + asked.split('\n').filter(String).map(function (x) { return '• ' + x; }).join('\n') + '\n\n' : '') +
         (mgr ? '*Your direct manager asked for:*\n• ' + mgr + '\n\n' : '') +
-        'Tell me what to change, for example *income is 25,000 to 39,999* or *recommendation 1 premium is 650*. The new preview comes up when the part is done.');
-      return deskOut_({ ok: true });
+        (deskEditHint_(asked + '\n' + mgr) ? '👉 Start with: *' + deskEditHint_(asked + '\n' + mgr) + '*\n' : '') +
+        'Tap the part to change below. The new preview comes up when that part is done.');
+      return deskOut_({ ok: true, hint: deskEditHint_(asked + '\n' + mgr) || 'none' });
+    }
+    if (action === 'edit_item') {
+      /* EDIT ONE ANSWER BY TAP (27 Dec 2026, Ricky: "button to click every where less typing"): the advisor taps a part, an item and
+         the new band; only that answer changes in the saved fact find, so no part has to be tapped through again. */
+      var EI = { client_income: ['advisor_ff_you', 'Income'], partner_income: ['advisor_ff_partner', 'Income'], expenses: ['advisor_ff_money', 'Expenses'],
+        mortgage: ['advisor_ff_money', 'Mortgage'], loans: ['advisor_ff_money', 'Other loans'], budget: ['advisor_ff_money', 'Budget'],
+        emergency: ['advisor_ff_money', 'Emergency fund'], ret_age: ['advisor_ff_extras', 'Retire at'], ret_pct: ['advisor_ff_extras', 'Retire at'] };
+      var item = deskClean_(b.edit_item || b.advisor_edit_item).toLowerCase(), val = deskClean_(b.edit_value || b.advisor_edit_value).replace(/[|\n]/g, ' ').slice(0, 40), spec = EI[item];
+      if (!spec || !val) return deskOut_({ ok: false, reason: 'bad_item' });
+      var oldTxt = deskClean_(b[spec[0]]);
+      if (!oldTxt || /^(none|-|not asked)/i.test(oldTxt)) {
+        deskRioText_(contact, 'That part was not asked in this fact find, so nothing changed. The preview is below; tap *Edit* to choose another part.');
+        return deskOut_({ ok: false, reason: 'part_not_asked' });
+      }
+      var esc = spec[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), was = '', newTxt;
+      if (item === 'ret_age' || item === 'ret_pct') {
+        var rm = oldTxt.match(/Retire at (\d+) on (\d+%)/);
+        if (!rm) return deskOut_({ ok: false, reason: 'no_retirement' });
+        was = item === 'ret_age' ? rm[1] : rm[2];
+        var ra = item === 'ret_age' ? val.replace(/\D/g, '') : rm[1], rp = item === 'ret_pct' ? val.replace(/[^\d%]/g, '') : rm[2];
+        newTxt = oldTxt.replace(/Retire at \d+ on \d+%/, function () { return 'Retire at ' + ra + ' on ' + rp; });
+      } else {
+        var re = new RegExp('(^|\\|\\s*)' + esc + ':\\s*([^|]*?)\\s*(?=\\||$)');
+        var mm = oldTxt.match(re);
+        was = mm ? mm[2] : '';
+        newTxt = mm ? oldTxt.replace(re, function (all, pre) { return pre + spec[1] + ': ' + val + ' '; }).replace(/\s+\|/g, ' |').trim() : oldTxt + ' | ' + spec[1] + ': ' + val;
+      }
+      if (!deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [{ name: spec[0], value: newTxt.slice(0, 1000) }] })) return deskOut_({ ok: false, reason: 'save_failed' });
+      var lbl = { client_income: 'Client\'s income', partner_income: 'Partner\'s income', ret_age: 'Retirement age', ret_pct: 'Retirement income wanted' }[item] || spec[1];
+      deskRioText_(contact, '✏️ *' + lbl + '*\nWas: ' + (was || 'not given') + '\nNow: *' + val + '*\n\nThe new preview is coming up.');
+      return deskOut_({ ok: true, same: was === val ? 'true' : 'false' });
     }
     if (action === 'check_phone') {
       /* The client's WhatsApp number (26 Dec 2026, Ricky): seven digits, 868 added quietly; dashes, spaces, +1 or 868 typed anyway
@@ -362,6 +394,17 @@ function deskChange_(b, live, action) {
    the typed form and the agent's workings, and taps Approve or Not approved. Approve sends the held DocuSign copy to the agent.
    Not approved, with a reason, goes back to the agent to edit; the client then sees an updated copy and approves it again.
    While testing, and until Ricky has checked the agent and manager list, the page goes to Ricky's own chat only. */
+/* EDIT ALL TAPS (27 Dec 2026, Ricky: "button to click every where less typing"): the part to tap first, from what was asked. */
+function deskEditHint_(t) {
+  t = String(t || '').toLowerCase(); if (!t.trim()) return '';
+  if (/premium|cover|plan|recommend|amount|sum assured|cheaper|cost/.test(t)) return 'Recommendations';
+  if (/income|expense|mortgage|loan|debt|budget|priorit|goal|emergency/.test(t)) return 'Money and goals';
+  if (/policy|policies|insurer|existing/.test(t)) return 'Existing policies';
+  if (/retire|pension|nis|asset|saving|invest|house|home value/.test(t)) return 'Assets and retirement';
+  if (/partner|spouse|wife|husband/.test(t)) return 'Partner';
+  if (/child|son|daughter|kid|school/.test(t)) return 'Children';
+  return '';
+}
 function deskManagerContact_(c, live) { return live ? '' : (deskProp_('ADVISOR_DESK_RICKY_CONTACT') || DESK.TEST_CONTACTS.split(',')[0]); }
 function deskRecs_(c) {
   var f = (c.data && c.data.fields) || {}, per = { month: 1, monthly: 1, annual: 1 / 12, annually: 1 / 12, year: 1 / 12, yearly: 1 / 12, quarterly: 1 / 3, quarter: 1 / 3, 'half-yearly': 1 / 6, 'semi-annual': 1 / 6, 'semi-annually': 1 / 6 };
