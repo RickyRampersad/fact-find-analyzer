@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28e',
+  VERSION: '2026-12-28f',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -733,11 +733,11 @@ function deskFormValues_(b) {
     var o = deskParse_(p);
     if (parts.length >= 5 && !/:/.test(parts[0])) o = { insurer: parts[0], type: parts[1], owner: parts[2], kind: parts[3],
       cover: String(parts[4] || '').replace(/^cover\s*/i, ''), premium: String(parts[5] || '').replace(/\/mo$/, ''), status: parts[6] || '', action: parts[7] || '' };
-    f['Company' + sfx] = o.insurer || o.company || 'See notes';
+    f['Company' + sfx] = /^not given$/i.test(o.insurer || '') ? 'Not given (agent to confirm)' : (o.insurer || o.company || 'See notes');
     f['Type of Plan' + sfx] = (o.type || o.plan || p.slice(0, 45)) + (/group/i.test(o.kind || '') ? ' (group at work)' : '');
     var sa = deskVal_('cover', o.cover || o['sum assured'] || ''), active = !/lapsed|cancel|paid.?up/i.test(o.status || ''), own = !/partner|child/i.test(o.owner || 'Client');
     if (sa) f['Sum Assured' + sfx] = deskMoney_(sa);
-    if (o.premium && !/paid by employer/i.test(o.premium)) f['Premium' + sfx] = o.premium + ' a month';
+    if (o.premium && !/paid by employer|not given/i.test(o.premium)) f['Premium' + sfx] = o.premium + ' a month';
     if (sa && /not given/i.test(o.type || '')) polNotes.push('Existing cover of ' + deskMoney_(sa) + ' is the client\'s rough answer: counted as life cover, but the insurer, type and status are still to confirm.');
     if (!sa || !own) return;
     if (!active) { polNotes.push(o.type + ' with ' + o.insurer + ' is lapsed, so its ' + deskMoney_(sa) + ' is not counted: a review point.'); return; }
