@@ -4980,6 +4980,12 @@ async function openDraftsPanel() {
       h += '<div style="border:1px solid ' + (isOpen ? '#0D9488' : '#E2E8F0') + ';border-radius:10px;' +
         'padding:11px 13px;margin-bottom:9px;background:' + (isOpen ? '#F0FDFA' : '#fff') + '">' +
         '<div style="font-size:15px;font-weight:800">' + escapeHtml(d.client) +
+        // Where it was started (28 Dec 2026): the Advisor Desk on WhatsApp, or this website.
+        // Needs rrbDraftList on the server to return source from the payload's waSource.
+        ' <span style="font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;' +
+          'border-radius:4px;padding:1px 6px;vertical-align:2px;' +
+          (d.source === 'whatsapp' ? 'background:#DCFCE7;color:#166534">WhatsApp' : 'background:#E2E8F0;color:#334155">Web') +
+        '</span>' +
         (isOpen ? ' <span style="font-size:11px;font-weight:800;color:#0F766E;' +
                   'letter-spacing:.05em;text-transform:uppercase">&middot; on screen now</span>' : '') +
         '</div>' +
@@ -5034,6 +5040,26 @@ async function draftDelete(id, who) {
     if (!j || !j.ok) { alert((j && j.error) || 'Could not delete that draft.'); return false; }
     return true;
   } catch (e) { alert('Could not reach the branch server.'); return false; }
+}
+
+// ============== FROM WHATSAPP: WHAT IS LEFT TO ENTER ==============
+// 28 Dec 2026 (Ricky: "it's not a replacement, it's an enhancement ... they will see what they have
+// done WhatsApp and what they have done on web"). A draft the Advisor Desk saved from WhatsApp carries
+// deskNotes: the answers that were tapped as a range, so their boxes are left empty for the exact
+// figure. Shown to the advisor above the form; nothing here prints on the fact find.
+function rrbDeskNotesShow() {
+  try {
+    const old = document.getElementById('rrbDeskNotes'); if (old) old.remove();
+    if (!state || state.waSource !== 'whatsapp' || !String(state.deskNotes || '').trim()) return;
+    const first = document.querySelector('section.section[data-section="1"]'); if (!first) return;
+    const box = document.createElement('div'); box.id = 'rrbDeskNotes';
+    box.style.cssText = 'border:1px solid #86EFAC;background:#F0FDF4;border-radius:10px;padding:12px 14px;margin:0 0 14px;font-size:14px;line-height:1.5;color:#14532D';
+    box.innerHTML = '<div style="font-weight:800;margin-bottom:4px">Started on WhatsApp: please complete</div>' +
+      '<ul style="margin:0;padding-left:18px">' + String(state.deskNotes).split(/\n+/).filter(Boolean).slice(0, 20)
+        .map(l => '<li>' + escapeHtml(l) + '</li>').join('') + '</ul>' +
+      '<div style="font-size:12.5px;color:#166534;margin-top:6px">For you only. This note does not print on the fact find.</div>';
+    first.parentNode.insertBefore(box, first);
+  } catch (e) {}
 }
 
 function loadState() {
@@ -13804,6 +13830,7 @@ function init() {
     codeField.addEventListener('blur',   () => lookupAgent(codeField.value));
   }
   loadState();
+  rrbDeskNotesShow();
   pullDomToState();
   // Deep-link prefill: "?agentCode=XXXX" (from the dashboard's "New Fact Find"
   // button) auto-selects the agent so name/email/routing fill in with no retyping.
