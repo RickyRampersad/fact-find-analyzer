@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28g',
+  VERSION: '2026-12-28h',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -245,7 +245,7 @@ function deskWebhook_(e) {
       deskRioText_(agent, '📋 FACT FIND ANSWERS (from ' + clientName + ', by WhatsApp, ' + code2 + (mins ? ', ' + mins + ' min' : '') + ')\n' +
         '1. Your client: ' + clientName + ' (email not asked)\n' +
         '2. Client: ' + copy[0].value + '\n3. Partner: ' + copy[1].value + '\n4. Children: ' + copy[2].value + '\n5. Existing policies: ' + copy[3].value +
-        '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, whether any policy is being replaced, medical' + (/not sure/i.test(copy[3].value) ? ', what cover they already hold' : '') + '.');
+        '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, whether any policy is being replaced, medical, and page two (say *page two*: date of birth, contact number, occupation, family)' + (/not sure/i.test(copy[3].value) ? ', what cover they already hold' : '') + '.');
       deskFfStatus_(contact, 'sent', null);
       deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: [{ name: 'advisor_ff_ready', value: code2 + '.' + Date.now() }] });
       return deskOut_({ ok: true, same: agent === String(contact) ? 'true' : 'false' });
@@ -295,7 +295,7 @@ function deskPreview_(b, live) {
   c.addendum = values.addendum.map(function (x) { return String(x).slice(0, 400); }).slice(0, 40);
   c.advisorName = deskClean_(b.advisorName); c.advisorCode = deskAgentCode_(b);
   c.advisorEmail = deskClean_(b.advisorEmail); c.clientEmail = deskClean_(b.advisor_client_email);
-  c.mode = deskClean_(b.advisor_ff_mode);
+  c.mode = deskClean_(b.advisor_ff_mode); c.pageTwo = values.pageTwo || [];
   c.clientSummary = deskClientSummary_(b);
   deskSaveCase_(c);
 
@@ -317,6 +317,8 @@ function deskPreview_(b, live) {
     attachments: addPdf ? [pdf, addPdf] : [pdf], name: 'Insurance Advisor Desk' });
   deskRioText_(advisor, (wa ? '📎 The filled Guardian form is above. It is in your email too.'
     : '⚠️ The form could not be added to this chat just now. It is in your email. Say *preview* to try again.') +
+    (c.pageTwo.length ? '\n\n⚠️ *Page two (Know Your Client) is not complete*, so *Submit to client* stays closed:\n' + c.pageTwo.map(function (x) { return '• ' + x; }).join('\n') +
+      '\nSay *page two* to fill these in.' : '\n✅ Page two (Know Your Client) is complete.') +
     (waAdd ? '\n🔒 The advisor-only addendum (workings and what is still to collect) is above too. It is for you and your manager, never the client.' : ''));
   deskLog_(c.id, c.version, 'preview', advisor, c.advisorName, client, '', c.mode, c.missing.join('; '), file.getId(),
     (wa ? 'WhatsApp PDF; ' : '') + (to ? 'email ' + (live ? 'advisor' : 'test address') : ''), 'ok', '');
@@ -338,6 +340,14 @@ function deskSendClient_(b, live) {
     c.data.fields['Date of Birth ddmmyyyy'] = ('0' + dob[1]).slice(-2) + '/' + ('0' + dob[2]).slice(-2) + '/' + dob[3];
     c.missing = (c.missing || []).filter(function (x) { return !/^Date of birth/.test(x); });
     c.addendum = (c.addendum || []).filter(function (x) { return !/^- Date of birth/.test(x); });
+  }
+  /* PAGE TWO FIRST (28 Dec 2026): nothing goes to the client until page two is complete on the form itself. */
+  var g2 = deskPageTwoGaps_(c.data.fields, c.data.checks, b);
+  if (g2.length) {
+    deskSaveCase_(c);
+    try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_step', value: 'Page two fix' }] }); } catch (x) {}
+    deskLog_(c.id, c.version, 'send blocked', advisor, c.advisorName, c.client, '', c.mode, 'page two: ' + g2.join('; '), '', via, 'page two', '');
+    return { ok: false, reason: 'page_two', gaps: g2 };
   }
   c.pendingChanges = [];
   if (via === 'whatsapp') {
@@ -379,6 +389,8 @@ function deskSaySend_(r, live) {
     '\n\nOnce they approve, your direct manager checks it, and then the typed form for DocuSign comes to you.';
   if (r.ok && r.via === 'email') return '📧 Sent to ' + r.client + ' by email' + (live ? '' : ' (TEST: to the branch test address, not the client)') +
     ', version ' + r.version + '. When your client replies to approve, tap *Client approved*.';
+  if (r.reason === 'page_two') return '⚠️ Not sent: page two (Know Your Client) is not complete, so nothing went to your client.\n\nStill needed:\n' +
+    (r.gaps || []).map(function (x) { return '• ' + x; }).join('\n') + '\n\nSay *page two* to fill these in. The new preview comes up when you finish.';
   var why = {
     no_preview: 'there is no previewed form yet. Say *preview* first.',
     phone: 'that number needs seven digits. Please type just the seven digits; 868 goes in front for you.',
@@ -604,6 +616,44 @@ function deskParse_(s) {                         // "Key: value | Key: value" in
   });
   return o;
 }
+/* PAGE TWO, KNOW YOUR CLIENT (28 Dec 2026, Ricky: with product advice only "page two is mandatory"; the ID number is optional).
+   A real date as dd/mm/yyyy, not in the future, or ''. */
+function deskDate_(t) {
+  var m = String(t == null ? '' : t).trim().match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/); if (!m) return '';
+  var d = +m[1], mo = +m[2], y = +m[3], dt = new Date(y, mo - 1, d);
+  if (y < 1900 || dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d || dt.getTime() > Date.now()) return '';
+  return ('0' + d).slice(-2) + '/' + ('0' + mo).slice(-2) + '/' + y;
+}
+/* People typed in the chat, e.g. "Ava John 03/05/2015 F", one a line or separated by commas: name, date of birth, sex if typed. */
+function deskPeople_(t, max) {
+  var out = [], re = /([A-Za-z][A-Za-z.'\- ]*?)\s*[,:]?\s*(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{4})(?:\s*[,(]?\s*(male|female|boy|girl|m|f)\b\)?)?/gi, m;
+  String(t == null ? '' : t).replace(/[\u0000-\u0009\u000b-\u001f]+/g, ' ').slice(0, 1000).replace(re, function (all, name, dob, sex) {
+    if (out.length < (max || 3)) out.push({ name: name.replace(/\s+/g, ' ').trim().slice(0, 40), dob: deskDate_(dob), typed: dob,
+      sex: /^(m|male|boy)$/i.test(sex || '') ? 'M' : /^(f|female|girl)$/i.test(sex || '') ? 'F' : '' });
+    return all;
+  });
+  return out;
+}
+/* What page two still lacks on the filled form. Submit to the client stays closed until this list is empty. */
+function deskPageTwoGaps_(fields, checks, b) {
+  var f = fields || {}, ck = checks || [], g = [], has = function (k) { return !!String(f[k] == null ? '' : f[k]).trim(); };
+  var tick = function (re) { return ck.some(function (k) { return re.test(k); }); };
+  var you = deskParse_(b.advisor_ff_you), hh = String(you.household || '');
+  if (!has('Full Name')) g.push('Client\'s full name');
+  if (!deskDate_(f['Date of Birth ddmmyyyy'])) g.push('Client\'s date of birth');
+  if (!/common/i.test(you.marital || '') && !tick(/^CheckBox[2-7]$/)) g.push('Marital status');
+  if (!has('Email Address')) g.push('Email address');
+  if (!has('Contact Number')) g.push('Contact number');
+  if (!tick(/^CheckBox(8|9|10|11)$/)) g.push('Employment status');
+  if (!has('Monthly Income')) g.push('Monthly income');
+  if (!has('Current Occupation')) g.push('Current occupation');
+  if (!has('Monthly Amount') && !has('1')) g.push('Other sources of income (or none)');
+  if (/couple|partner/i.test(hh) && !(has('Spouse') && deskDate_(f['Spouse-0']))) g.push('Spouse or partner: full name and date of birth');
+  if (/child|parent|family/i.test(hh) && !(has('Child 1') && deskDate_(f['Child 1-0']))) g.push('Children: name and date of birth of each child');
+  [2, 3].forEach(function (n) { if (has('Child ' + n) && !deskDate_(f['Child ' + n + '-0'])) g.push('Child ' + n + ': date of birth'); });
+  if (!has('Company')) g.push('Existing insurance (or none)');
+  return g;
+}
 function deskNum_(t) {                           // "$50k" 50000, "$1.99M" 1990000, "8,000" 8000
   var m = String(t).replace(/,/g, '').match(/\$?\s*(\d+(?:\.\d+)?)\s*([kKmM])?/); if (!m) return null;
   return +m[1] * (/k/i.test(m[2] || '') ? 1e3 : /m/i.test(m[2] || '') ? 1e6 : 1);
@@ -713,19 +763,53 @@ function deskFormValues_(b) {
   var otherDeps = kd['other dependants'] && !/^(no|none)/i.test(kd['other dependants']);
   var dependants = hasPartner || hasKids || !!otherDeps;
   var f = {}, checks = [], missing = [], notes = [];
+  var pad = /product advice/i.test(String(b.advisor_ff_mode || '')), kyc = deskParse_(b.advisor_ff_kyc), hh = String(you.household || '');
+  var PAD = 'Not completed: the client chose to receive information relevant to a specific product or need only.';
 
   /* page 1 */
   var agentCode = deskAgentCode_(b);
   f['Textfield'] = client; f['Textfield-0'] = deskClean_(b.advisorName); f['Textfield-1'] = agentCode;
   if (!agentCode) missing.push('Agent number (advisor not found in the FactFind360 agent list)');
   /* page 2 */
-  f['Full Name'] = client; f['Email Address'] = deskClean_(b.advisor_client_email);
-  if (income != null) f['Monthly Income'] = deskRange_(you.income, income);
-  f['Current Occupation'] = [you['job type'], (you.employment || '').toLowerCase()].filter(String).join(', ');
+  f['Full Name'] = client;
+  var em = deskClean_(b.advisor_client_email); if (em && !/^(-|none|no email)$/i.test(em)) f['Email Address'] = em;
+  var dobOk = deskDate_(b.advisor_client_dob); if (dobOk) f['Date of Birth ddmmyyyy'] = dobOk;
+  var cph = deskPhone_(b.advisor_client_phone); if (cph) f['Contact Number'] = cph.replace(/^\+1868(\d{3})(\d{4})$/, '(868) $1-$2');
+  if (/^no income/i.test(you.income || '')) f['Monthly Income'] = '$0 (no income)';
+  else if (income != null) f['Monthly Income'] = deskRange_(you.income, income);
+  var occT = deskClean_(kyc.occupation).replace(/[|]/g, ' ').slice(0, 45), jt = String(you['job type'] || '');
+  if (/^(-|none|no|n\/a|na|nil)$/i.test(occT)) occT = '';
+  f['Current Occupation'] = occT ? occT + (jt && !/not working/i.test(jt) ? ' (' + jt.toLowerCase() + ')' : '')
+    : /not working|retired/i.test((you.employment || '') + ' ' + jt) ? (/retired/i.test(you.employment || '') ? 'Retired' : 'Not working') : '';
+  if (!f['Current Occupation']) delete f['Current Occupation'];
   var ms = String(you.marital || '');
-  checks.push(/married/i.test(ms) ? 'CheckBox3' : /divorc/i.test(ms) ? 'CheckBox4' : /widow/i.test(ms) ? 'CheckBox6' : /separat/i.test(ms) ? 'CheckBox7' : 'CheckBox2');
+  if (/common/i.test(ms)) notes.push('Marital status: common-law. The Guardian Version 2.0 form has no common-law box, so no marital box is ticked; confirm it with the client at signing.');
+  else if (ms) checks.push(/married/i.test(ms) ? 'CheckBox3' : /divorc/i.test(ms) ? 'CheckBox4' : /widow/i.test(ms) ? 'CheckBox6' : /separat/i.test(ms) ? 'CheckBox7' : 'CheckBox2');
   var emp = String(you.employment || '');
-  checks.push(/part/i.test(emp) ? 'CheckBox9' : /self/i.test(emp) ? 'CheckBox10' : /full|employed/i.test(emp) ? 'CheckBox8' : 'CheckBox11');
+  if (emp) checks.push(/part/i.test(emp) ? 'CheckBox9' : /self/i.test(emp) ? 'CheckBox10' : /full|^employed/i.test(emp) ? 'CheckBox8' : 'CheckBox11');
+  if (emp && !/part|self|full|^employed/i.test(emp)) f['Other'] = emp;
+  /* other sources of income: one row from the page two questions (amount band and activity) */
+  if (/^yes/i.test(kyc['other income'] || '')) { f['Monthly Amount'] = String(kyc['other amount'] || 'Amount not given').replace(/\$/g, ''); f['1'] = kyc['other activity'] || 'Not given'; }
+  else if (/^(none|no)/i.test(kyc['other income'] || '')) { f['Monthly Amount'] = '0'; f['1'] = 'None'; }
+  else if (!quick && ex['other inc'] && !/^none/i.test(ex['other inc'])) { f['1'] = ex['other inc']; missing.push('Other income: monthly amount'); }
+  else if (!quick && /^none/i.test(ex['other inc'] || '')) { f['Monthly Amount'] = '0'; f['1'] = 'None'; }
+  /* spouse and dependants, from the names and dates typed on page two, with the partner's taps */
+  var sp = deskPeople_(b.advisor_ff_spouse, 1)[0], kidRows = deskPeople_(b.advisor_ff_kids, 4);
+  if (sp) {
+    f['Spouse'] = sp.name; f['Spouse-0'] = sp.dob || sp.typed;
+    var psex = /^f/i.test(pa.sex || '') ? 'F' : /^m/i.test(pa.sex || '') ? 'M' : sp.sex;
+    if (psex) checks.push(psex === 'M' ? 'CheckBox12' : 'CheckBox13');
+    var pemp = String(pa.employment || '').replace(/^employed\s*/i, ''), pinc = String(pa.income || '');
+    var band = /not working|retired/i.test(pemp) || /no income/i.test(pinc) ? 0 : /^\$8,000 to/i.test(pinc) ? 1 : /^\$(15|25|40|60),000/i.test(pinc) ? 2 : -1;
+    if (band >= 0) checks.push('CheckBox' + (20 + band));
+    f['Spouse-3'] = (pemp ? pemp.charAt(0).toUpperCase() + pemp.slice(1) : '') + (/^under \$8,000/i.test(pinc) ? ' (under $8,000)' : '');
+    if (!sp.dob) notes.push('Spouse\'s date of birth "' + sp.typed + '" is not a real date: please correct it.');
+  }
+  kidRows.slice(0, 3).forEach(function (k, i) {
+    var n = i + 1; f['Child ' + n] = k.name; f['Child ' + n + '-0'] = k.dob || k.typed; f['Child ' + n + '-3'] = 'Dependant';
+    if (k.sex) checks.push('CheckBox' + (12 + 2 * n + (k.sex === 'F' ? 1 : 0)));
+  });
+  if (kidRows.length > 3) notes.push('More than 3 children were typed; the form has room for 3, so the rest are listed here: ' + kidRows.slice(3).map(function (k) { return k.name; }).join(', ') + '.');
   var pols = [b.advisor_ff_policies, b.advisor_ff_pol2, b.advisor_ff_pol3, b.advisor_ff_pol4].map(deskClean_).filter(function (p) { return p && p !== '-'; });
   /* Existing cover (27 Dec 2026): each policy comes as "Policy n: insurer, type, owner, individual or group, cover ..., premium/mo, status, keep or review". */
   var activeCover = 0, activeCI = 0, groupCover = 0, polNotes = [];
@@ -740,7 +824,8 @@ function deskFormValues_(b) {
     f['Type of Plan' + sfx] = (o.type || o.plan || p.slice(0, 45)) + (/group/i.test(o.kind || '') ? ' (group at work)' : '');
     var sa = deskVal_('cover', o.cover || o['sum assured'] || ''), active = !/lapsed|cancel|paid.?up/i.test(o.status || ''), own = !/partner|child/i.test(o.owner || 'Client');
     if (sa) f['Sum Assured' + sfx] = deskMoney_(sa);
-    if (o.premium && !/paid by employer|not given/i.test(o.premium)) f['Premium' + sfx] = o.premium + ' a month';
+    if (o.premium && !/paid by employer|not given/i.test(o.premium)) { f['Premium' + sfx] = o.premium; f['Mode' + sfx] = 'Monthly'; }
+    else if (/paid by employer/i.test(o.premium || '')) { f['Premium' + sfx] = 'Employer'; f['Mode' + sfx] = 'Employer'; }
     if (sa && /not given/i.test(o.type || '')) polNotes.push('Existing cover of ' + deskMoney_(sa) + ' is the client\'s rough answer: counted as life cover, but the insurer, type and status are still to confirm.');
     if (!sa || !own) return;
     if (!active) { polNotes.push(o.type + ' with ' + o.insurer + ' is lapsed, so its ' + deskMoney_(sa) + ' is not counted: a review point.'); return; }
@@ -859,9 +944,28 @@ function deskFormValues_(b) {
   else if (spia) gaps.push('Retirement income' + star(/retire/i) + ': annuity at retirement, advisor to quote');
   if (eduNeed) gaps.push('Education' + star(/educat/i) + ': *' + deskMoney_(eduNeed) + '* (' + schoolKids + ' child' + (schoolKids > 1 ? 'ren' : '') + ')');
   if (/^(none|under 3)/i.test(money['emergency fund'] || '') && expenses) gaps.push('Emergency fund: *' + deskMoney_(expenses * 3) + '* (3 months of expenses)');
+  if (pad) {
+    rows = pri.map(function (p) { return [p, 'The need the client asked about', 'Not assessed (product advice only)', 'Now']; }); gaps = [];
+    if (!rows.length) missing.push('The specific need the client came for (top priority)');
+  }
   rows.slice(0, 6).forEach(function (r, i) { var s = i ? '-' + (i - 1) : ''; f['Need' + s] = r[0]; f['Description' + s] = r[1]; f['Value' + s] = r[2]; f['Timeframe' + s] = r[3]; });
-  if (/^yes/i.test(ex.medical || '')) f['Medical Condition'] = 'Yes: advisor records details in person';
-  else if (quick) missing.push('Medical history (not asked on WhatsApp; record it in person)');
+  var med = kyc.medical || ex.medical || '';
+  if (/^yes/i.test(med)) { f['Medical Condition'] = 'Yes: the advisor records the details in person'; missing.push('Medical condition and treatment details (in person)'); }
+  else if (/^no\b/i.test(med)) f['Medical Condition'] = 'None declared';
+  else if (/prefer/i.test(med)) missing.push('Medical question: the client preferred not to say on WhatsApp; ask in person');
+  else missing.push('Medical question (ask in person)');
+
+  /* PRODUCT ADVICE ONLY (28 Dec 2026, Ricky): the six pages stay; only the money figures on pages 3 and 4 are left out.
+     Page two, the assets reason, the medical question, the need, the recommendation and the declarations are completed. */
+  if (pad) {
+    ['house 15', 'House 16', 'House 17', 'House 19', 'House 20', 'House 21', 'House 22', 'House 1', 'House 2', 'House 3', 'House 4', 'House 5', 'House 6',
+     'House 7', 'House 8', 'House 9', 'House 10', 'House 11', 'House 12', 'Text50', 'Text51', 'Text52', 'Text53', 'Text54', 'Text55', 'Text56', 'Text57',
+     'Text58', 'Text109', 'Text110', 'Text111', 'Text112', 'Text113', 'Text61', 'Text62', 'Text63', 'Text64', 'Text65'].forEach(function (k) { delete f[k]; });
+    checks = checks.filter(function (k) { return !/^CheckBox7[0-6]$/.test(k); });
+    f['house 18'] = PAD; checks.push('CheckBox75');
+    f['House 23'] = 'The client chose to receive information relevant to a specific product or need only.';
+    f['Text56'] = 'Not completed (product advice only)'; f['Text110'] = 'Not completed (product advice only)';
+  }
 
   /* page 5: recommendations exactly as the advisor picked them */
   var recNo = 0;
@@ -885,12 +989,13 @@ function deskFormValues_(b) {
   if (deskClean_(b.advisor_rec4) && deskClean_(b.advisor_rec4) !== '-') notes.push('Recommendation 4: ' + deskClean_(b.advisor_rec4) + ' (the form has room for 3).');
   if (/^yes/i.test(money.replacing || '')) checks.push('CheckBox40'); else if (/^no\b/i.test(money.replacing || '')) checks.push('CheckBox41');
   else missing.push('Replacement: not asked yet (ask whether any policy is being replaced)');
-  checks.push('Iwe wish to disclose all information requested in');
+  checks.push(pad ? 'Iwe wish to receive product advice only This optio' : 'Iwe wish to disclose all information requested in');
 
-  missing = ['Date of birth', 'ID number (the client enters it at DocuSign, never in WhatsApp)', 'Address', 'Beneficiaries'].concat(missing);
+  if (pad) missing = missing.filter(function (x) { return !/^(Assets|NIS and work pension|Retirement age|Income and age band|Education plans)/.test(x); });
+  missing = (dobOk ? [] : ['Date of birth']).concat(['Address', 'Beneficiaries'], missing);
   var who = [you.household, you.age ? 'age band ' + you.age : '', (you.sex || '').toLowerCase(), you.tobacco ? (/^no/i.test(you.tobacco) ? 'non-smoker' : 'smoker') : '', (you['job type'] || '').toLowerCase()].filter(String).join(', ');
   var lines = [
-    'Draft from the Insurance Advisor Desk, from the advisor\'s tapped answers on ' + Utilities.formatDate(new Date(), DESK.TZ, 'd MMM yyyy') + ' (' + (quick ? 'quick review' : 'full fact find') + '). Ranges are as tapped; single figures (needs, surplus, retirement) use the middle of each range, for the advisor to confirm.',
+    'Draft from the Insurance Advisor Desk, from the advisor\'s tapped answers on ' + Utilities.formatDate(new Date(), DESK.TZ, 'd MMM yyyy') + ' (' + (pad ? 'product advice only' : quick ? 'quick review' : 'full fact find') + '). Ranges are as tapped; single figures (needs, surplus, retirement) use the middle of each range, for the advisor to confirm.',
     who + '. Income about ' + deskMoney_(income) + ' a month; expenses about ' + deskMoney_(expenses) + (budget ? '; budget ' + deskMoney_(budget) + ' a month' : '') + '.',
     'Life: debts to clear ' + deskMoney_(debtNeed) + (insured ? ' (loans insured at death)' : someInsured ? ' (half of ' + deskMoney_(mort + loans) + ', some insured)' : '') +
       ' + expenses ' + deskMoney_(expenses || 0) + ' x 12 x ' + years + ' years = ' + deskMoney_(incomeNeed) + (eduNeed ? ' + education ' + deskMoney_(eduNeed) : '') +
@@ -899,17 +1004,19 @@ function deskFormValues_(b) {
     income && ciYears ? 'Serious illness: ' + deskMoney_(income) + ' x 12 x ' + ciYears + ' years' + (activeCI ? ', less cover held of ' + deskMoney_(activeCI) : '') + ' = ' + deskMoney_(ciNeed) + ' (capped at $10,000,000 across all insurers).' : '',
     income ? 'Loss of income: up to 75% of ' + deskMoney_(income) + ' = ' + deskMoney_(income * 0.75) + ' a month for up to 24 months; a year off work costs ' + deskMoney_(income * 12) + '.' : ''
   ].concat(polNotes, retLines, notes, ['Premiums are as quoted by the advisor from Guardian and are subject to underwriting.']);
+  if (pad) lines = [lines[0], 'Product advice only: the client chose to receive information relevant to a specific product or need only. The money figures on pages 3 and 4 are not completed. Page two, the assets reason, the medical question, the need, the recommendation and the declarations are.']
+    .concat(polNotes, notes, ['Premiums are as quoted by the advisor from Guardian and are subject to underwriting.']);
   /* The Notes box on page 5 stays empty on every copy a client can receive: the workings go in the advisor-only addendum. */
   var addendum = ['# Client: ' + (client || 'not named'), 'Agent: ' + deskClean_(b.advisorName) + (agentCode ? ' (' + agentCode + ')' : ''), '',
     '# How the figures were worked out'].concat(lines.filter(String), ['', '# Still to collect before signing'], missing.map(function (x) { return '- ' + x; }));
   var summary = [
     client + ': ' + who + '.',
-    'Income ' + deskMoney_(income) + ' a month, expenses ' + deskMoney_(expenses) + '.',
-    'Life insurance need: ' + deskMoney_(insNeed) + '.',
-    fund ? 'Retirement at ' + retAge + ': fund ' + deskMoney_(fundGap) + ', saving ' + deskMoney_(s5) + ' a month at 5%.' : '',
+    pad ? 'Product advice only: no needs analysis figures.' : 'Income ' + deskMoney_(income) + ' a month, expenses ' + deskMoney_(expenses) + '.',
+    pad ? '' : 'Life insurance need: ' + deskMoney_(insNeed) + '.',
+    fund && !pad ? 'Retirement at ' + retAge + ': fund ' + deskMoney_(fundGap) + ', saving ' + deskMoney_(s5) + ' a month at 5%.' : '',
     recNo ? 'Recommended: ' + [f['Advisors Recommendation'], f['Advisors Recommendation-0'], f['Advisors Recommendation-1']].filter(Boolean).join('; ') + '.' : 'No recommendation picked yet.'
   ].concat(notes).filter(String).join('\n');
-  return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum, gaps: gaps };
+  return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum, gaps: gaps, pageTwo: deskPageTwoGaps_(f, checks, b) };
 }
 
 /* ── the PDF through the one-time address ───────────────────────────────────────────────────────── */
