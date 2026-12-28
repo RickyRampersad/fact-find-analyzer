@@ -14126,7 +14126,9 @@ function computeConductChecks() {
   // 2. Existing cover captured — suitability cannot be judged without it.
   (function () {
     const anySum = [1,2,3,4].some(i => cc_num(state['ins' + i + 'Sum']) > 0);
-    const declared = (state.hasExistingCover || '').toLowerCase();
+    // Product advice only: the page 2 tap "No existing insurance" writes NONE, which is the client's answer.
+    const noneTapped = state.appType === 'advice' && String(state.ins1Co || '').toUpperCase() === 'NONE';
+    const declared = noneTapped ? 'none' : (state.hasExistingCover || '').toLowerCase();
     if (!anySum && declared !== 'no' && declared !== 'none') {
       add('existing', 'Existing cover established', 'attention',
         'No existing policies recorded, and it is not stated that the client has none.',
