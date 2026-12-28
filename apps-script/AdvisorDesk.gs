@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28i',
+  VERSION: '2026-12-28j',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -857,8 +857,16 @@ function deskFormValues_(b) {
     var hv = deskBand_(ex.homev), cash = deskBand_(ex.cash), inv = deskBand_(ex.invest);
     if (hv) f['House 1'] = deskRange_(ex.homev, hv); if (cash != null) f['House 4'] = deskRange_(ex.cash, cash); if (inv) f['House 6'] = deskRange_(ex.invest, inv);
     checks.push('CheckBox76');
-    checks.push(/^none/i.test(ex.plans || 'None') ? 'CheckBox70' : 'CheckBox71');
   } else missing.push('Assets (home, cash, investments)');
+  /* PAGE 3, PLANS IN THE NEXT 12 MONTHS (28 Dec 2026): not a money figure, so every type of fact find answers it by tap. */
+  var p12 = (/^(yes|no)/i.test(deskClean_(b.advisor_ff_p12)) ? deskClean_(b.advisor_ff_p12) : '') || (!quick && ex.plans ? (/^none/i.test(ex.plans) ? 'No' : 'Yes') : '');
+  if (/^no/i.test(p12)) checks.push('CheckBox70');
+  else if (/^yes/i.test(p12)) {
+    checks.push('CheckBox71');
+    var p12w = p12.replace(/^yes\s*:?\s*/i, '') || (ex.plans && !/^none/i.test(ex.plans) ? ex.plans : '');
+    if (p12w) f['house 18'] = 'Expected in the next 12 months: ' + p12w + '. Advisor to add the details.';
+    else missing.push('Details of the change expected in the next 12 months (page 3 remarks)');
+  } else missing.push('Plans in the next 12 months that could change income or spending (page 3)');
 
   /* page 4: life */
   /* Life need, the desk assistant's method (27 Dec 2026): years by the youngest child, education, debts, the client's share of income. */
@@ -967,8 +975,8 @@ function deskFormValues_(b) {
     ['house 15', 'House 16', 'House 17', 'House 19', 'House 20', 'House 21', 'House 22', 'House 1', 'House 2', 'House 3', 'House 4', 'House 5', 'House 6',
      'House 7', 'House 8', 'House 9', 'House 10', 'House 11', 'House 12', 'Text50', 'Text51', 'Text52', 'Text53', 'Text54', 'Text55', 'Text56', 'Text57',
      'Text58', 'Text109', 'Text110', 'Text111', 'Text112', 'Text113', 'Text61', 'Text62', 'Text63', 'Text64', 'Text65'].forEach(function (k) { delete f[k]; });
-    checks = checks.filter(function (k) { return !/^CheckBox7[0-6]$/.test(k); });
-    f['house 18'] = PAD; checks.push('CheckBox75');
+    checks = checks.filter(function (k) { return !/^CheckBox7[2-6]$/.test(k); });
+    f['house 18'] = (f['house 18'] ? f['house 18'] + ' ' : '') + PAD; checks.push('CheckBox75');
     f['House 23'] = 'The client chose to receive information relevant to a specific product or need only.';
     f['Text56'] = 'Not completed (product advice only)'; f['Text110'] = 'Not completed (product advice only)';
   }
