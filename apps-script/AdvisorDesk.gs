@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28f',
+  VERSION: '2026-12-28g',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -176,6 +176,9 @@ function deskWebhook_(e) {
       deskProps_().setProperty('ffinv_' + code, JSON.stringify({ agent: contact, agentName: deskClean_(b.advisorName), at: Date.now(), used: '' }));
       deskProps_().setProperty('fflast_' + contact, code);
       var hello = 'Hello, I would like to start my needs check with ' + agentFull + '. My code is ' + code + '.';
+      /* TEST, one chat as agent and client (28 Dec 2026): the live check puts the client's first message in the code field,
+         the way the desk does for a real client, so the real client check can start without anyone tapping. Never in live use. */
+      if (!live && deskClean_(b.test_write_code) === 'yes') deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [{ name: 'advisor_ff_code', value: hello }] });
       var agentFirst = deskClean_(b.advisorName).split(/\s+/)[0] || 'your agent';
       deskRioText_(contact, '🔗 *Client link ready* (' + code + ')\nForward the next message to your client. It holds no client details, and it works for ' + DESK.CLIENT_LINK_DAYS + ' days. You get the answers here when your client finishes.');
       deskRioText_(contact, 'Hello. This is ' + agentFull + ', your Guardian Life agent with the Ricky Rampersad Branch.\n\nPlease tap the link below to complete a short needs check on WhatsApp with our Advisor Desk. It takes about 3 minutes and is all taps. Your answers come only to me.\n\nhttps://wa.me/' + num + '?text=' + encodeURIComponent(hello) + '\n\nThank you,\n' + agentFirst);
