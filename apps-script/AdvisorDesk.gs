@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-27g',
+  VERSION: '2026-12-28a',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -183,7 +183,9 @@ function deskWebhook_(e) {
       }
       inv.used = contact; inv.started = Date.now(); deskProps_().setProperty('ffinv_' + cc[0], JSON.stringify(inv));
       deskProps_().setProperty('ffclient_' + contact, cc[0]);
-      var cn = deskClean_([who.firstName, who.lastName].join(' ')).split(/\s+/)[0] || 'there';
+      /* TEST, one chat as agent and client: a made-up client name from the check, never in live use. */
+      var tname = !live && String(inv.agent) === String(contact) ? deskClean_(b.test_client_name).slice(0, 60) : '';
+      var cn = (tname || deskClean_([who.firstName, who.lastName].join(' '))).split(/\s+/)[0] || 'there';
       deskRioText_(contact, '🏛️ *RICKY RAMPERSAD BRANCH · ADVISOR DESK*\nHello ' + cn + '. ' + (inv.agentName || 'Your agent') + ' asked us to help you with a short needs check for your Guardian Life planning.\n\n' +
         '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.\n\nIt takes about 3 minutes, all taps. Here is the first question.');
       return deskOut_({ ok: true, agent_name: inv.agentName || 'your agent' });
@@ -192,7 +194,8 @@ function deskWebhook_(e) {
       var code2 = deskProp_('ffclient_' + contact), inv2 = null;
       try { inv2 = JSON.parse(deskProp_('ffinv_' + code2) || 'null'); } catch (x) { inv2 = null; }
       if (!inv2 || String(inv2.used) !== String(contact)) return deskOut_({ ok: false, reason: 'no_invite' });
-      var agent = String(inv2.agent), clientName = deskClean_([who.firstName, who.lastName].join(' ')) || 'Your client';
+      var agent = String(inv2.agent), tname2 = !live && agent === String(contact) ? deskClean_(b.test_client_name).slice(0, 60) : '';
+      var clientName = tname2 || deskClean_([who.firstName, who.lastName].join(' ')) || 'Your client';
       if (action === 'client_stalled') {
         if (agent !== String(contact)) deskRioText_(agent, '⏳ ' + clientName + ' started the needs check (' + code2 + ') but has not finished it yet. They can send the same link message again to start over, or you can tap *Do it myself* with them.');
         else deskRioText_(agent, '⏳ TEST. The client has not finished the needs check (' + code2 + ') yet.');
