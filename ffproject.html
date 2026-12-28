@@ -2267,6 +2267,7 @@ body.ff-advice .p2-panel{display:grid;gap:5px;border:1.5px solid #F59E0B;backgro
 .p2-panel .list{display:flex;flex-wrap:wrap;gap:6px}
 .p2-panel .list a{background:#fff;border:1px solid #FCD34D;border-radius:999px;padding:5px 11px;color:#92400E;font-weight:600;text-decoration:none}
 .p2-panel .more a,.p2-hold a{color:#0F766E;font-weight:700}
+body.ff-advice label.p2-opt::after{content:" (optional)";font-weight:400;color:#64748B}
 body.ff-advice .p2-panel.done{border-color:#0D9488;background:#F0FDFA;color:#134E4A}
 .p2-panel .ok{color:#0F766E}
 body.ff-advice .p2-taps{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:8px 0 10px;font-size:12.5px;color:#475569}
@@ -2591,7 +2592,7 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
       </div>
       <div class="field-row cols-2">
         <div>
-          <label>ID / DP / PP #</label>
+          <label class="p2-opt">ID / DP / PP #</label>
           <input type="text" data-field="idNumber">
         </div>
         <div>
@@ -9317,7 +9318,7 @@ const SECTION_GATES = {
 // fields outside the sheet's columns do not come back with a filed case. For
 // e-mail and family there is no such field, so those are flags, and a filed
 // case that is otherwise complete prints them from the blanks.
-const RRB_P2_COUNT = { 2: 10, 3: 1, 4: 1 };
+const RRB_P2_COUNT = { 2: 9, 3: 1, 4: 1 };
 // A case filed before this rule prints as it was signed, never re-drawn.
 const RRB_P2_FROM = '2026-12-28';
 
@@ -9361,7 +9362,7 @@ function rrbP2Missing(asFiled, from) {
   // Section 2 — personal, employment, other income
   miss(!p2v_(s, 'fullName'), 2, 'Full name', 'fullName');
   miss(!p2v_(s, 'dob') || p2dobBad_(s.dob), 2, p2dobBad_(s.dob) ? 'Date of birth (check it)' : 'Date of birth', 'dob');
-  miss(!p2v_(s, 'idNumber'), 2, 'ID / DP / PP number', 'idNumber');
+  // The ID number is optional (Ricky, 28 December 2026): it prints when it is given.
   miss(!p2v_(s, 'maritalStatus'), 2, 'Marital status', 'maritalStatus');
   miss(!asFiled && !p2v_(s, 'email') && s.p2NoEmail !== 'Yes', 2, 'Email address, or tap Client has no email', 'email');
   miss(!p2v_(s, 'phone'), 2, 'Contact number', 'phone');
