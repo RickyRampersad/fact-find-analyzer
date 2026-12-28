@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28d',
+  VERSION: '2026-12-28e',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -185,6 +185,8 @@ function deskWebhook_(e) {
       var cc = deskClean_(b.advisor_ff_code).toUpperCase().match(/FF-[A-Z2-9]{5}/), inv = null;
       /* TEST, one chat as agent and client: the automatic check may not carry the code, so use this chat's newest link. */
       if (!cc && !live && deskClean_(b.test_client_name) && deskProp_('fflast_' + contact)) cc = [deskProp_('fflast_' + contact)];
+      /* The desk may not copy the message into the field: read the client's own newest messages for the code (28 Dec 2026). */
+      if (!cc) cc = deskFfCodeFromChat_(contact);
       if (cc) { try { inv = JSON.parse(deskProp_('ffinv_' + cc[0]) || 'null'); } catch (x) { inv = null; } }
       var fresh = inv && Date.now() - inv.at < DESK.CLIENT_LINK_DAYS * 86400000;
       if (!fresh || (inv.used && String(inv.used) !== String(contact))) {
@@ -1030,6 +1032,19 @@ function deskRio_(method, path, body) {
   var code = res.getResponseCode();
   if (code >= 300) { Logger.log('respond.io %s %s: %s %s', method, path.replace(/phone:[^/]+/, 'phone:…'), code, res.getContentText().slice(0, 200)); return null; }
   try { return JSON.parse(res.getContentText() || '{}'); } catch (e) { return {}; }
+}
+/* The code in the client's own newest incoming messages (last 10), newest first; null when there is none. */
+function deskFfCodeFromChat_(contactId) {
+  var r = null;
+  try { r = deskRio_('get', '/contact/id:' + encodeURIComponent(contactId) + '/message/list?limit=10'); } catch (x) { r = null; }
+  var items = (r && r.items) || [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i] || {};
+    if (it.traffic !== 'incoming' || !it.message || it.message.type !== 'text') continue;
+    var m = String(it.message.text || '').toUpperCase().match(/FF-[A-Z2-9]{5}/);
+    if (m) return m;
+  }
+  return null;
 }
 /* Workflows branch on this contact field, not on the web call's answer, which respond.io does not read back from this script. */
 function deskFfStatus_(contactId, status, agentName) {
