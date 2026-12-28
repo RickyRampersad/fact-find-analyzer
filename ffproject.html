@@ -9882,7 +9882,7 @@ function fieldsForSection(n) {
 }
 
 function isSectionComplete(n) {
-  if (state.appType === 'advice' && n >= 2 && n <= 10) return !rrbAdvMissing().some(m => m.sec === n);
+  if (state.appType === 'advice' && [2, 3, 4, 6, 9, 10].includes(n)) return !rrbAdvMissing().some(m => m.sec === n);
   const required = fieldsForSection(n);
   if (required.length === 0) {
     // No specific required fields — count engagement by non-defaulted fields,
@@ -9903,11 +9903,13 @@ function isSectionComplete(n) {
 }
 
 function updateProgress() {
-  let done = 0;
+  let done = 0, count = SECTION_COUNT;
   for (let n = 1; n <= SECTION_COUNT; n++) {
     const sec = document.querySelector(`[data-section="${n}"]`);
     const navBtn = document.querySelector(`[data-nav-sec="${n}"]`);
     if (!sec) continue;
+    // The money sections are not part of advice on one need, so they don't count.
+    if (state.appType === 'advice' && [5, 7, 8].includes(n)) { count--; continue; }
     const complete = isSectionComplete(n);
     sec.classList.toggle('complete', complete);
     if (navBtn) {
@@ -9916,7 +9918,7 @@ function updateProgress() {
     }
     if (complete) done++;
   }
-  const pct = Math.round((done / SECTION_COUNT) * 100);
+  const pct = Math.round((done / count) * 100);
   const fill = document.getElementById('progressFill');
   fill.style.width = pct + '%';
   // Colour shifts red → amber → green as completion rises
