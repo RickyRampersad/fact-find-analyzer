@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28l',
+  VERSION: '2026-12-28m',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -1347,7 +1347,7 @@ function deskSaveSiteDraft_(c, b, agent, held) {
       }
     }
     var id = at > 0 ? String(c.siteDraftId) : Utilities.getUuid();
-    var row = [id, code, deskClean_(agent.email), label, String(d.progress), created, now, json];
+    var row = [id, code, deskClean_(agent.email), label, Math.round((+d.progress || 0) * 100) + '%', created, now, json];   // the website writes "45%"
     if (at > 0) sheet.getRange(at + 1, 1, 1, row.length).setValues([row]); else sheet.appendRow(row);
     c.siteDraftId = id; c.siteDraftSaved = now; deskSaveCase_(c);
     return id;
