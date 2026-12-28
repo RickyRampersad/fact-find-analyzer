@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28m',
+  VERSION: '2026-12-28n',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -120,6 +120,7 @@ function deskWebhook_(e) {
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
+    if (action === 'parse_priorities') return deskOut_(deskParsePriorities_(b));
     if (action === 'preview') return deskOut_(deskPreview_(b, live));
     if (action === 'send_whatsapp' || action === 'send_email' || action === 'send_client') {
       if (action !== 'send_client') b.via = action === 'send_email' ? 'email' : 'whatsapp';
@@ -648,8 +649,28 @@ function deskParse_(s) {                         // "Key: value | Key: value" in
 }
 /* PAGE TWO, KNOW YOUR CLIENT (28 Dec 2026, Ricky: with product advice only "page two is mandatory"; the ID number is optional).
    A real date as dd/mm/yyyy, not in the future, or ''. */
+/* Priorities on one screen (28 Dec 2026, Ricky: "multi-select instead of one by one"). The agent types the numbers of
+   the needs in order, up to five: "5, 6, 8", "5 6 8", "568" or one number. Repeats and anything outside 1 to 9 are
+   dropped. Answers the workflow with the labels; the full order is kept for the contact (deskpri_<contact>). */
+var DESK_PRIORITIES = ['Protect my family', 'Pay off my home', 'Children\'s education', 'Health costs', 'Serious illness',
+  'Income if disabled', 'Accident cover', 'Retirement income', 'Savings/investing'];
+function deskParsePriorities_(b) {
+  var text = String(b.text == null ? '' : b.text).slice(0, 200), picks = [];
+  text.split(/[^0-9]+/).forEach(function (tok) {
+    if (!tok || /0/.test(tok)) return;                       // 10, 0 and the like are not on the list
+    tok.split('').forEach(function (d) { var n = +d; if (n >= 1 && n <= 9 && picks.indexOf(n) < 0 && picks.length < 5) picks.push(n); });
+  });
+  if (!picks.length) return { ok: 'false' };
+  var labels = picks.map(function (n) { return DESK_PRIORITIES[n - 1]; });
+  try { deskProps_().setProperty('deskpri_' + deskClean_(b.contactId), JSON.stringify(labels)); } catch (e) {}
+  return { ok: 'true', p1: labels[0], p2: labels[1] || 'No second priority', p3: labels[2] || '-', p4: labels[3] || '-', p5: labels[4] || '-',
+    all: labels.join(', '), show: labels.map(function (l, i) { return (i + 1) + '. ' + l; }).join('\n') };
+}
+
 function deskDate_(t) {
-  var m = String(t == null ? '' : t).trim().match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/); if (!m) return '';
+  var raw = String(t == null ? '' : t).trim(), m = raw.match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{4})$/);
+  if (!m) m = raw.match(/^(\d{2})(\d{2})(\d{4})$/);       // eight digits, day month year: 14021986 (Ricky, 28 Dec 2026)
+  if (!m) return '';
   var d = +m[1], mo = +m[2], y = +m[3], dt = new Date(y, mo - 1, d);
   if (y < 1900 || dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d || dt.getTime() > Date.now()) return '';
   return ('0' + d).slice(-2) + '/' + ('0' + mo).slice(-2) + '/' + y;
@@ -1588,7 +1609,7 @@ function deskClientEmail_(c, live) {
 
 function deskLive_() { return deskProp_('ADVISOR_DESK_LIVE').toLowerCase() === 'yes'; }
 function deskStage_() { return deskProp_('ADVISOR_DESK_STAGE').toLowerCase(); }
-var DESK_AGENT_STAGE_ACTIONS = ['preview', 'edit_open', 'edit_item'];
+var DESK_AGENT_STAGE_ACTIONS = ['preview', 'edit_open', 'edit_item', 'parse_priorities'];
 var DESK_AGENT_STAGE_SAY = ['send_whatsapp', 'send_email', 'send_client', 'agent_approved', 'client_link', 'check_phone'];
 var DESK_NOT_OPEN_YET = '📝 *Submit to client* is not open on WhatsApp yet.\n\nPlease take this fact find to your client\'s approval, your manager\'s check and DocuSign the way you do today. The form above is marked DRAFT, so it cannot be signed as it is.\n\nSay *preview* to see it again, or *edit* to change an answer.';
 var DESK_AGENT_SHEET = '1IdKIL-M3wj9IU1hdV-yUqQWJPMb5CdBG2v30i3k85lQ';   // Service Questionnaires: HELP868 Agents and Agent Skill Bank tabs
