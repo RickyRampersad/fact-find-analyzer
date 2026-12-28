@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28b',
+  VERSION: '2026-12-28c',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -181,6 +181,7 @@ function deskWebhook_(e) {
       if (cc) { try { inv = JSON.parse(deskProp_('ffinv_' + cc[0]) || 'null'); } catch (x) { inv = null; } }
       var fresh = inv && Date.now() - inv.at < DESK.CLIENT_LINK_DAYS * 86400000;
       if (!fresh || (inv.used && String(inv.used) !== String(contact))) {
+        deskFfStatus_(contact, 'bad_code', null);
         deskRioText_(contact, 'Thank you for your message. That needs-check code has expired or was already used. Please ask your agent to send a new link.');
         return deskOut_({ ok: false, reason: inv ? 'expired_or_used' : 'no_code' });
       }
@@ -189,6 +190,7 @@ function deskWebhook_(e) {
       /* TEST, one chat as agent and client: a made-up client name from the check, never in live use. */
       var tname = !live && String(inv.agent) === String(contact) ? deskClean_(b.test_client_name).slice(0, 60) : '';
       var cn = (tname || deskClean_([who.firstName, who.lastName].join(' '))).split(/\s+/)[0] || 'there';
+      deskFfStatus_(contact, 'claimed', inv.agentName || 'your agent');
       deskRioText_(contact, '🏛️ *RICKY RAMPERSAD BRANCH · ADVISOR DESK*\nHello ' + cn + '. ' + (inv.agentName || 'Your agent') + ' asked us to help you with a short needs check for your Guardian Life planning.\n\n' +
         '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.\n\nIt takes about 3 minutes, all taps. Here is the first question.');
       return deskOut_({ ok: true, agent_name: inv.agentName || 'your agent' });
@@ -196,7 +198,7 @@ function deskWebhook_(e) {
     if (action === 'client_done' || action === 'client_stalled') {
       var code2 = deskProp_('ffclient_' + contact), inv2 = null;
       try { inv2 = JSON.parse(deskProp_('ffinv_' + code2) || 'null'); } catch (x) { inv2 = null; }
-      if (!inv2 || String(inv2.used) !== String(contact)) return deskOut_({ ok: false, reason: 'no_invite' });
+      if (!inv2 || String(inv2.used) !== String(contact)) { if (action === 'client_done') deskFfStatus_(contact, 'not_saved', null); return deskOut_({ ok: false, reason: 'no_invite' }); }
       var agent = String(inv2.agent), tname2 = !live && agent === String(contact) ? deskClean_(b.test_client_name).slice(0, 60) : '';
       var clientName = tname2 || deskClean_([who.firstName, who.lastName].join(' ')) || 'Your client';
       if (action === 'client_stalled') {
@@ -212,6 +214,7 @@ function deskWebhook_(e) {
         { name: 'advisor_rec1', value: '' }, { name: 'advisor_rec2', value: '' }, { name: 'advisor_rec3', value: '' }, { name: 'advisor_rec4', value: '' },
         { name: 'advisor_change_note', value: '' }, { name: 'advisor_ff_nis_amt', value: '' }, { name: 'advisor_ff_pension_amt', value: '' }, { name: 'advisor_ff_ret_savings', value: '' }]);
       if (!deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: copy })) {
+        deskFfStatus_(contact, 'not_saved', null);
         deskRioText_(contact, 'Sorry, your answers did not reach ' + (inv2.agentName || 'your agent') + ' just now. Please send the same link message again in a few minutes.');
         return deskOut_({ ok: false, reason: 'agent_save_failed' });
       }
@@ -221,6 +224,7 @@ function deskWebhook_(e) {
         '1. Your client: ' + clientName + ' (email not asked)\n' +
         '2. Client: ' + copy[0].value + '\n3. Partner: ' + copy[1].value + '\n4. Children: ' + copy[2].value + '\n5. Existing policies: ' + copy[3].value +
         '\n6. Extras: Not asked (quick review)\n7. Money and goals: ' + copy[4].value + '\nStill to ask in person: email, NIS, work pension, whether any policy is being replaced, medical' + (/not sure/i.test(copy[3].value) ? ', what cover they already hold' : '') + '.');
+      deskFfStatus_(contact, 'sent', null);
       deskRio_('put', '/contact/id:' + encodeURIComponent(agent), { custom_fields: [{ name: 'advisor_ff_ready', value: code2 + '.' + Date.now() }] });
       return deskOut_({ ok: true, same: agent === String(contact) ? 'true' : 'false' });
     }
@@ -1009,6 +1013,12 @@ function deskRio_(method, path, body) {
   var code = res.getResponseCode();
   if (code >= 300) { Logger.log('respond.io %s %s: %s %s', method, path.replace(/phone:[^/]+/, 'phone:…'), code, res.getContentText().slice(0, 200)); return null; }
   try { return JSON.parse(res.getContentText() || '{}'); } catch (e) { return {}; }
+}
+/* Workflows branch on this contact field, not on the web call's answer, which respond.io does not read back from this script. */
+function deskFfStatus_(contactId, status, agentName) {
+  var f = [{ name: 'advisor_ff_status', value: status }];
+  if (agentName != null) f.push({ name: 'advisor_ff_agent', value: String(agentName).slice(0, 100) });
+  try { deskRio_('put', '/contact/id:' + encodeURIComponent(contactId), { custom_fields: f }); } catch (x) {}
 }
 function deskRioText_(contactId, text) {
   return deskRio_('post', '/contact/id:' + encodeURIComponent(contactId) + '/message', { message: { type: 'text', text: String(text).slice(0, 4000) } });
