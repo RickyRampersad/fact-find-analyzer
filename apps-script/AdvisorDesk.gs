@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28h',
+  VERSION: '2026-12-28i',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -290,6 +290,13 @@ function deskPreview_(b, live) {
   var client = deskClean_(b.advisor_client_name) || 'Client not named';
   var values = deskFormValues_(b);
   var c = deskCase_(advisor, client);
+  /* The date of birth stays with the case: a later preview (after an edit, or after *skip* at Submit) keeps it. */
+  if (!values.fields['Date of Birth ddmmyyyy'] && c.data && c.data.fields && deskDate_(c.data.fields['Date of Birth ddmmyyyy'])) {
+    values.fields['Date of Birth ddmmyyyy'] = c.data.fields['Date of Birth ddmmyyyy'];
+    values.missing = values.missing.filter(function (x) { return !/^Date of birth/.test(x); });
+    values.addendum = values.addendum.filter(function (x) { return !/^- Date of birth/.test(x); });
+    values.pageTwo = deskPageTwoGaps_(values.fields, values.checks, b);
+  }
   c.data = { fields: values.fields, checks: values.checks, tag: tag, name: deskFileName_(client, c.version) };
   c.missing = values.missing; c.summary = values.summary; c.gaps = (values.gaps || []).slice(0, 8); c.status = 'previewed';
   c.addendum = values.addendum.map(function (x) { return String(x).slice(0, 400); }).slice(0, 40);
@@ -365,7 +372,6 @@ function deskSendClient_(b, live) {
       '\n\n📎 The Guardian fact find attached is the full record you are approving.');
     var sent = deskSendPdf_(clientId, c, 'client chat');
     c.clientContact = clientId; c.clientPhone = phone; c.sentVia = 'whatsapp'; c.status = 'with client'; c.sentAt = Date.now();
-    if (deskClean_(b.advisor_client_dob)) try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_client_dob', value: '' }] }); } catch (x) {}
     if (upd) { c.lastAsked = ''; c.prevFields = null; c.managerAsked = false; try { deskRio_('put', '/contact/id:' + encodeURIComponent(advisor), { custom_fields: [{ name: 'advisor_change_note', value: '' }] }); } catch (x) {} }
     deskSaveCase_(c);
     deskRio_('put', '/contact/id:' + encodeURIComponent(clientId), { custom_fields: [{ name: DESK.APPROVAL_FIELD, value: c.id + '.v' + c.version + '.' + Utilities.formatDate(new Date(), DESK.TZ, 'ddHHmmss') }] });
