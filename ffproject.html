@@ -5040,6 +5040,8 @@ function loadState() {
       if (state[k] === undefined) return;
       if (el.type === 'radio' || el.type === 'checkbox') {
         if (el.value === state[k]) el.checked = true;
+        // Only the first radio of a group carries data-field, so tick the saved one wherever it sits.
+        if (el.type === 'radio' && el.name) document.querySelectorAll('input[type="radio"][name="' + el.name + '"]').forEach(r => { if (r.value === state[k]) r.checked = true; });
       } else {
         el.value = state[k];
       }
@@ -6244,6 +6246,7 @@ async function loadFromUrl() {
       if (state[k] === undefined || state[k] === null) return;
       if (el.type === 'radio') {
         if (el.value === String(state[k])) el.checked = true;
+        if (el.name) document.querySelectorAll('input[type="radio"][name="' + el.name + '"]').forEach(r => { if (r.value === String(state[k])) r.checked = true; });
       } else if (el.type === 'checkbox') {
         el.checked = !!state[k];
       } else {
