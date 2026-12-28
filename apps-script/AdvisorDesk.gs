@@ -1766,3 +1766,8 @@ function deskDiag() {
    While ADVISOR_DESK_LIVE is not yes, only the test chat (the Branch Manager's own number) is served, so only it saves. */
 function deskSiteDraftsOn() { deskProps_().setProperty('ADVISOR_DESK_SITE_DRAFTS', 'yes'); Logger.log('FactFind360 drafts save: on'); }
 function deskSiteDraftsOff() { deskProps_().deleteProperty('ADVISOR_DESK_SITE_DRAFTS'); Logger.log('FactFind360 drafts save: off'); }
+/* Agents stage switch (28 Dec 2026). Run from the editor; never edit Script Properties by hand (the UI shows only 50 of them).
+   On: the 19 listed agents get preview, edit, priorities and the bar; Submit to client stays closed. Off: test chats only.
+   Way back: remove the front desk's "Client fact find" tap FIRST, then run deskAgentsOff. */
+function deskAgentsOn() { deskProps_().setProperty('ADVISOR_DESK_STAGE', 'agents'); Logger.log('Advisor Desk agents stage: on'); }
+function deskAgentsOff() { deskProps_().deleteProperty('ADVISOR_DESK_STAGE'); Logger.log('Advisor Desk agents stage: off (test chats only)'); }
