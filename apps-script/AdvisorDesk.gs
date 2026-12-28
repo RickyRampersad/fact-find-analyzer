@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28c',
+  VERSION: '2026-12-28d',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -40,7 +40,8 @@ var DESK = {
   TEST_CONTACTS: '571301696',
   TEST_TO: 'ricky.rampersad@myguardiangroup.com',
   RIO: 'https://api.respond.io/v2',
-  HELP868_WA: '18684357868',                                  // HELP 868's own WhatsApp number, digits only (e.g. 1868...), for the client link; property HELP868_WA_NUMBER wins
+  HELP868_WA: '18684357868',
+  FF_KEYS: ['advisor_ff_you', 'advisor_ff_partner', 'advisor_ff_children', 'advisor_ff_policies', 'advisor_ff_money'],                                  // HELP 868's own WhatsApp number, digits only (e.g. 1868...), for the client link; property HELP868_WA_NUMBER wins
   CLIENT_LINK_DAYS: 7,                              // a client link works for this many days
   APPROVAL_FIELD: 'advisor_approval_case',          // setting it starts the client approval workflow in respond.io
   SHEET_DEFAULT: '1iytBbnETQFRmkveDSxadjsAfN07aMTW9E2slcA5qaWI',
@@ -165,13 +166,19 @@ function deskWebhook_(e) {
     if (action === 'client_link') {
       var num = (deskProp_('HELP868_WA_NUMBER') || DESK.HELP868_WA).replace(/\D/g, '');
       if (!num) { deskRioText_(contact, 'The client link is not switched on yet: HELP 868\'s WhatsApp number still has to be added. Tap *Do it myself* for now.'); return deskOut_({ ok: false, reason: 'no_number' }); }
+      /* Everything the client sees comes from their agent by name (28 Dec 2026, Ricky). No full name on the branch list, no link. */
+      var agentFull = deskClean_(b.advisorName).replace(/\s+/g, ' ');
+      if (agentFull.split(' ').length < 2 || !DESK_AGENTS[agentFull.toLowerCase()]) {
+        deskRioText_(contact, 'I could not make the client link because your full name is not on the branch agent list here, and the client must see who it is from. Please ask the branch office to add it, or tap *Do it myself* for now.');
+        return deskOut_({ ok: false, reason: 'agent_not_named' });
+      }
       var code = 'FF-' + Utilities.getUuid().replace(/[^A-Z0-9]/gi, '').toUpperCase().replace(/[O0I1]/g, '').slice(0, 5);
       deskProps_().setProperty('ffinv_' + code, JSON.stringify({ agent: contact, agentName: deskClean_(b.advisorName), at: Date.now(), used: '' }));
       deskProps_().setProperty('fflast_' + contact, code);
-      var hello = 'Hello, I would like to start my needs check with the Advisor Desk. My code is ' + code + '.';
+      var hello = 'Hello, I would like to start my needs check with ' + agentFull + '. My code is ' + code + '.';
       var agentFirst = deskClean_(b.advisorName).split(/\s+/)[0] || 'your agent';
       deskRioText_(contact, '🔗 *Client link ready* (' + code + ')\nForward the next message to your client. It holds no client details, and it works for ' + DESK.CLIENT_LINK_DAYS + ' days. You get the answers here when your client finishes.');
-      deskRioText_(contact, 'Hello. This is ' + deskClean_(b.advisorName) + ', your Guardian Life agent with the Ricky Rampersad Branch.\n\nPlease tap the link below to complete a short needs check on WhatsApp with our Advisor Desk. It takes about 3 minutes and is all taps. Your answers come only to me.\n\nhttps://wa.me/' + num + '?text=' + encodeURIComponent(hello) + '\n\nThank you,\n' + agentFirst);
+      deskRioText_(contact, 'Hello. This is ' + agentFull + ', your Guardian Life agent with the Ricky Rampersad Branch.\n\nPlease tap the link below to complete a short needs check on WhatsApp with our Advisor Desk. It takes about 3 minutes and is all taps. Your answers come only to me.\n\nhttps://wa.me/' + num + '?text=' + encodeURIComponent(hello) + '\n\nThank you,\n' + agentFirst);
       return deskOut_({ ok: true, code: code, ff_code: code });
     }
     if (action === 'client_claim') {
@@ -182,7 +189,7 @@ function deskWebhook_(e) {
       var fresh = inv && Date.now() - inv.at < DESK.CLIENT_LINK_DAYS * 86400000;
       if (!fresh || (inv.used && String(inv.used) !== String(contact))) {
         deskFfStatus_(contact, 'bad_code', null);
-        deskRioText_(contact, 'Thank you for your message. That needs-check code has expired or was already used. Please ask your agent to send a new link.');
+        deskRioText_(contact, 'Thank you for your message. That needs-check code has expired or was already used. Please ask ' + (inv && inv.agentName ? inv.agentName : 'your agent') + ' to send you a new link.');
         return deskOut_({ ok: false, reason: inv ? 'expired_or_used' : 'no_code' });
       }
       inv.used = contact; inv.started = Date.now(); deskProps_().setProperty('ffinv_' + cc[0], JSON.stringify(inv));
@@ -190,6 +197,8 @@ function deskWebhook_(e) {
       /* TEST, one chat as agent and client: a made-up client name from the check, never in live use. */
       var tname = !live && String(inv.agent) === String(contact) ? deskClean_(b.test_client_name).slice(0, 60) : '';
       var cn = (tname || deskClean_([who.firstName, who.lastName].join(' '))).split(/\s+/)[0] || 'there';
+      /* Start from empty answers on the client's contact, so an answer that fails to save cannot be replaced by an older one. */
+      deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: DESK.FF_KEYS.map(function (k) { return { name: k, value: '' }; }) });
       deskFfStatus_(contact, 'claimed', inv.agentName || 'your agent');
       deskRioText_(contact, '🏛️ *RICKY RAMPERSAD BRANCH · ADVISOR DESK*\nHello ' + cn + '. ' + (inv.agentName || 'Your agent') + ' asked us to help you with a short needs check for your Guardian Life planning.\n\n' +
         '🔒 Your answers go only to ' + (inv.agentName || 'your agent') + ', who uses them to suggest suitable cover. Please do not send ID, bank or medical details here. Every amount is a range; tap the closest.\n\nIt takes about 3 minutes, all taps. Here is the first question.');
@@ -206,7 +215,15 @@ function deskWebhook_(e) {
         else deskRioText_(agent, '⏳ TEST. The client has not finished the needs check (' + code2 + ') yet.');
         return deskOut_({ ok: true });
       }
-      var keys = ['advisor_ff_you', 'advisor_ff_partner', 'advisor_ff_children', 'advisor_ff_policies', 'advisor_ff_money'];
+      var keys = DESK.FF_KEYS;
+      var gapsIn = keys.filter(function (k) { return !deskClean_(b[k]); });
+      if (!/Household:/.test(deskClean_(b.advisor_ff_you)) || !/Mortgage:/.test(deskClean_(b.advisor_ff_money)) || !/Budget:/.test(deskClean_(b.advisor_ff_money))) gapsIn.push('check');
+      if (gapsIn.length) {
+        deskFfStatus_(contact, 'not_saved', null);
+        deskRioText_(contact, 'Sorry, some of your answers did not save, so nothing was sent to ' + (inv2.agentName || 'your agent') + '. Please send the same link message again to start over.');
+        if (agent !== String(contact)) deskRioText_(agent, '⚠️ ' + clientName + '\'s needs check (' + code2 + ') did not save in full, so nothing was passed on. They have been asked to start again.');
+        return deskOut_({ ok: false, reason: 'answers_incomplete', missing: gapsIn.join(',') });
+      }
       var copy = keys.map(function (k) { return { name: k, value: deskClean_(b[k]) || 'None' }; }).concat([
         { name: 'advisor_ff_pol2', value: '-' }, { name: 'advisor_ff_pol3', value: '-' }, { name: 'advisor_ff_pol4', value: '-' },
         { name: 'advisor_ff_extras', value: 'Not asked (quick review)' }, { name: 'advisor_ff_mode', value: 'Quick review' },
@@ -385,7 +402,7 @@ function deskClientReply_(b, live) {
   var stale = answered !== c.version;
   var text;
   if (stale) {
-    try { deskRioText_(c.clientContact, 'That answer was for an earlier version of your needs analysis. The latest version (' + c.version + ') is in this chat; please use its buttons.'); } catch (x) {}
+    try { deskRioText_(c.clientContact, 'That answer was for an earlier version of your needs analysis from ' + (c.advisorName || 'your agent') + '. The latest version (' + c.version + ') is in this chat; please use its buttons.'); } catch (x) {}
     text = (live ? '' : 'TEST. ') + c.client + ' answered on version ' + answered + ', but you have since made version ' + c.version +
       '. Their answer was: ' + (approved ? 'Approve' : 'Ask for a change' + (change ? ' ("' + change + '")' : '')) + '. Send version ' + c.version + ' for a fresh approval.';
   } else if (approved) {
@@ -414,7 +431,7 @@ function deskClientReply_(b, live) {
   /* A clear thank-you for the client (26 Dec 2026, Ricky): only after the approval is saved and the agent has it. The workflow then asks the rating. */
   if (approved && !stale) try {
     var first = String(c.client || '').trim().split(/\s+/)[0];
-    deskRioText_(c.clientContact, '🎉 *Thank you' + (first ? ', ' + first : '') + '!* Your fact find is approved.\n\n' +
+    deskRioText_(c.clientContact, '🎉 *Thank you' + (first ? ', ' + first : '') + '!* ' + (c.advisorName || 'Your agent') + ' has your approval of the fact find.\n\n' +
       '🔎 Our branch will now do a final review.\n✍ Then look out for an email from DocuSign to sign digitally.\n📁 Your signed copy completes our audit record.');
   } catch (x) {}
   deskLog_(c.id, answered, 'client reply', c.advisorContact, c.advisorName, c.client, c.clientContact, c.mode, '', '', 'WhatsApp + email',
@@ -1061,8 +1078,8 @@ function deskChangedText_(c, note) {
   if (out.length) out.push('');
   out.push('🔄 *What changed*');
   out = out.concat(moved.length ? moved : ['• Nothing on the form changed.']);
-  if (note && !/^(-|none|no)$/i.test(note)) out.push('', '💬 *From your agent*', note.slice(0, 400));
-  else if (!moved.length) out.push('', '💬 Your agent will explain why nothing changed.');
+  if (note && !/^(-|none|no)$/i.test(note)) out.push('', '💬 *From ' + (c.advisorName || 'your agent') + '*', note.slice(0, 400));
+  else if (!moved.length) out.push('', '💬 ' + (c.advisorName || 'Your agent') + ' will explain why nothing changed.');
   return out.join('\n').slice(0, 1200);
 }
 
