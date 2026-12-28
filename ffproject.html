@@ -2268,6 +2268,7 @@ body.ff-advice .p2-panel{display:grid;gap:5px;border:1.5px solid #F59E0B;backgro
 .p2-panel .list a{background:#fff;border:1px solid #FCD34D;border-radius:999px;padding:5px 11px;color:#92400E;font-weight:600;text-decoration:none}
 .p2-panel .more a,.p2-hold a{color:#0F766E;font-weight:700}
 body.ff-advice label.p2-opt::after{content:" (optional)";font-weight:400;color:#64748B}
+body.ff-advice.adv-noassets #assetsFigures{display:none}
 body.ff-advice .p2-panel.done{border-color:#0D9488;background:#F0FDFA;color:#134E4A}
 .p2-panel .ok{color:#0F766E}
 body.ff-advice .p2-taps{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:8px 0 10px;font-size:12.5px;color:#475569}
@@ -2445,7 +2446,7 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
           <span class="choice-body">
             <span class="label-text">Specific Need Only</span>
             <span class="desc">I/we wish to receive information relevant to a specific product or need only.</span>
-            <span class="desc" style="font-weight:600">Page 2, Know Your Client, is still completed in full.</span>
+            <span class="desc" style="font-weight:600">Only the money figures are left out. Everything else on the form is completed.</span>
           </span>
         </label>
       </div>
@@ -2464,11 +2465,11 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
       <input type="hidden" data-field="clientName">
 
       <!-- Advice-only client details: shown ONLY in Specific Need Only mode,
-           where Sections 5-9 are hidden. The name, number and e-mail carry over
+           where Sections 5, 7 and 8 are hidden. The name, number and e-mail carry over
            to page 2 (Sections 2-4), so nothing is typed twice. -->
       <div id="adviceClientBlock" style="display:none">
         <h3 style="font-size:14px;text-transform:uppercase;letter-spacing:0.1em;color:var(--gold);margin:18px 0 10px;font-family:Inter;font-weight:700">Client Details</h3>
-        <div class="hint" style="margin-bottom:10px">These carry over to page 2, Know Your Client, which comes next and must be complete before the client can sign.</div>
+        <div class="hint" style="margin-bottom:10px">These carry over to page 2, Know Your Client, which comes next. Every page must be complete, apart from the money figures, before the client can sign.</div>
         <div class="field-row cols-2">
           <div>
             <label>Client Full Name <span class="req">*</span></label>
@@ -3162,6 +3163,7 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
     </div>
     <div class="section-body">
 
+      <div class="p2-panel" data-adv-panel="6"></div>
       <div class="field">
         <label>Take assets and liabilities into Needs Analysis?</label>
         <div class="radio-group">
@@ -3172,7 +3174,9 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
           <label style="margin-top:10px">Reason for exclusion</label>
           <input type="text" data-field="excludeAssetsReason">
         </div>
+        <div class="p2-taps"><button type="button" class="p2-tap" data-p2="assets" onclick="rrbP2Tap('assets')">No, the client wants advice on one need only</button></div>
       </div>
+      <div id="assetsFigures">
 
       <h3 style="font-size:14px;text-transform:uppercase;letter-spacing:0.1em;color:var(--gold);margin:18px 0 10px;font-family:Inter;font-weight:700">Assets</h3>
 
@@ -3273,6 +3277,7 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
         </div>
       </div>
 
+      </div><!-- /assetsFigures -->
       <div class="section-actions">
         <button class="btn btn-back" onclick="goPrev(6)">← Back</button>
         <button class="btn" onclick="goNext(6)">Next →</button>
@@ -3527,6 +3532,8 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
       <svg class="chevron" viewBox="0 0 20 20" fill="none"><path d="M5 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </div>
     <div class="section-body">
+      <div class="p2-panel" data-adv-panel="9"></div>
+      <div class="p2-taps"><button type="button" class="p2-tap" data-p2="goals" onclick="rrbP2Tap('goals')">No other future needs</button></div>
 
       <div class="info-callout">
         Get the client thinking beyond today: <em>"Beyond what we've covered, what do you want to achieve for yourself or your family — and by when?"</em> Pick each goal from the list; the form will prompt how to quantify it, and pull in figures we've already worked out (education, retirement, final expenses) so they build on the analysis instead of guessing.
@@ -3631,9 +3638,10 @@ if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.writ
     <div class="section-body">
 
       <div id="adviceOnlyBanner" style="display:none; background:#FEF3C7; border:1px solid #F59E0B; border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:13px; color:#92400E">
-        <strong>Specific Need Only — limited fact find.</strong> The client elected to receive product advice for a specific need (e.g. a mortgage requirement) without full financial disclosure. The needs-analysis sections are waived; page 2, Know Your Client, is not. Record the specific need and recommendation below, complete the acknowledgement, and ensure the client understands a policy bought without a full Fact Find may not fully suit their wider needs (Market Conduct Guideline).
+        <strong>Specific Need Only — limited fact find.</strong> The client elected to receive product advice for a specific need (e.g. a mortgage requirement) without full financial disclosure. Only the money figures are left out. Record the recommendation, the reason for it, the client&rsquo;s choice and the replacement answer below, complete the acknowledgement, and ensure the client understands a policy bought without a full Fact Find may not fully suit their wider needs (Market Conduct Guideline).
       </div>
 
+      <div class="p2-panel" data-adv-panel="10"></div>
       <!-- ═══ STAGED CLOSING WIZARD — review in 3 stages ═══ -->
       <div id="closeStepper" style="display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap">
         <button type="button" class="close-step-tab" data-step="1" onclick="goCloseStep(1)" style="flex:1; min-width:140px; border:none; border-radius:9px; padding:10px 12px; cursor:pointer; text-align:left; font-family:Inter; background:#0D9488; color:#fff">
@@ -9202,14 +9210,14 @@ function renderRecCards(openRow){
         // is actually something to explain. Showing it on all six rows, as the
         // old block did, is what made an advisor answer the same question twice
         // on a case where the client took everything recommended.
-        ((go==='Later'||go==='No')
+        ((go==='Later'||go==='No'||(go==='Yes'&&state.appType==='advice'))
           ? '<div class="rc-f" style="margin-top:9px">'+
-              '<label>'+(go==='Later' ? 'Client said later &mdash; why?'
+              '<label>'+(go==='Yes' ? 'Client is taking it &mdash; why?' : go==='Later' ? 'Client said later &mdash; why?'
                                       : 'Client declined &mdash; why?')+'</label>'+
               '<input type="text" value="'+esc(decReason)+'" '+
               'aria-label="Recommendation '+(idx+1)+' — the client&rsquo;s reason for '+
-                (go==='Later' ? 'deferring' : 'declining')+'" '+
-              'placeholder="e.g. Will revisit once her budget is reviewed at year end" '+
+                (go==='Yes' ? 'taking it' : go==='Later' ? 'deferring' : 'declining')+'" '+
+              'placeholder="'+(go==='Yes' ? 'e.g. It covers the mortgage and fits the budget' : 'e.g. Will revisit once the budget is reviewed at year end')+'" '+
               'oninput="recWriteDec('+i+',\'Reason\',this.value)"></div>'
           : '')+
       '</div></div>';
@@ -9318,7 +9326,7 @@ const SECTION_GATES = {
 // fields outside the sheet's columns do not come back with a filed case. For
 // e-mail and family there is no such field, so those are flags, and a filed
 // case that is otherwise complete prints them from the blanks.
-const RRB_P2_COUNT = { 2: 9, 3: 1, 4: 1 };
+const RRB_P2_COUNT = { 2: 9, 3: 1, 4: 1, 6: 1, 9: 2, 10: 7 };
 // A case filed before this rule prints as it was signed, never re-drawn.
 const RRB_P2_FROM = '2026-12-28';
 
@@ -9403,6 +9411,62 @@ function rrbP2Missing(asFiled, from) {
   return out;
 }
 
+/** The rest of Guardian's form on advice on one need (Ricky, 28 December 2026:
+ *  "you only don't do the financial stuff for them, but everything what is
+ *  market conduct and compliant ... we're not going to compromise that").
+ *  The money figures on pages 3 and 4 may be left out. The questions may not. */
+function advGoalRow_(s, i) { return p2any_(s, ['goal' + i + 'Need', 'goal' + i + 'Desc', 'goal' + i + 'Val', 'goal' + i + 'Tf']); }
+function advGoalNone_(s) {
+  return /^none/i.test(p2v_(s, 'goal1Desc')) && !p2v_(s, 'goal1Need') && !p2v_(s, 'goal1Val') && ![2, 3, 4].some(i => advGoalRow_(s, i));
+}
+const ADV_ASSETS = ['house', 'cars', 'otherProp', 'cashBank', 'mutualFund', 'investments', 'other1', 'other2'];
+const ADV_DEBTS = ['mortgage', 'bankLoan', 'creditUnion', 'creditCard', 'debtOther1', 'debtOther2'];
+const ADV_ASSET_REASON = 'Client asked for advice on one product or need only';
+function advRecRows_(s) { return [1, 2, 3, 4, 5, 6].filter(i => p2any_(s, ['rec' + i + 'Need', 'rec' + i + 'Rec'])); }
+function rrbAdvRest(from) {
+  const s = from || state, out = [];
+  const miss = (cond, sec, page, label, field) => { if (cond) out.push({ sec: sec, page: page, label: label, field: field }); };
+  // Page 3 — would you like your assets and liabilities considered?
+  miss(!s.includeAssets, 6, 3, 'Assets and liabilities, Yes or No', 'includeAssets');
+  miss(s.includeAssets === 'No' && !p2v_(s, 'excludeAssetsReason'), 6, 3, 'Reason for leaving assets out', 'excludeAssetsReason');
+  miss(s.includeAssets === 'Yes' && !ADV_ASSETS.some(k => num(s[k + 'Val']) > 0) && !ADV_DEBTS.some(k => num(s[k + 'Bal']) > 0),
+    6, 3, 'At least one asset or liability', 'houseVal');
+  // Page 4 — future needs and the medical question
+  if (!advGoalNone_(s)) {
+    const g = [1, 2, 3, 4].filter(i => advGoalRow_(s, i));
+    miss(!g.length, 9, 4, 'Future needs, or tap No other future needs', 'goal1Need');
+    g.forEach(i => { miss(!p2v_(s, 'goal' + i + 'Need'), 9, 4, 'Future need ' + i + ': the need', 'goal' + i + 'Need');
+                     miss(!p2v_(s, 'goal' + i + 'Tf'), 9, 4, 'Future need ' + i + ': timeframe', 'goal' + i + 'Tf'); });
+  }
+  miss(!s.medical, 9, 4, 'Medical condition, Yes or No', 'medical');
+  if (s.medical === 'Yes') {
+    const m = [1, 2, 3].filter(i => p2any_(s, ['med' + i + 'Person', 'med' + i + 'Condition', 'med' + i + 'Treatment']));
+    (m.length ? m : [1]).forEach(i => { miss(!p2v_(s, 'med' + i + 'Condition'), 9, 4, 'Medical ' + i + ': condition', 'med' + i + 'Condition');
+                                        miss(!p2v_(s, 'med' + i + 'Treatment'), 9, 4, 'Medical ' + i + ': treatment or care', 'med' + i + 'Treatment'); });
+  }
+  // Page 5 — recommendation, the client's decision with reasons, replacement
+  const rows = advRecRows_(s);
+  miss(!rows.length, 10, 5, 'Your recommendation', 'rec1Need');
+  rows.forEach((i, x) => {
+    const w = rows.length > 1 ? 'Recommendation ' + (x + 1) + ': ' : 'Recommendation: ', c = rows.length > 1 ? ' ' + (x + 1) : '';
+    miss(!p2v_(s, 'rec' + i + 'Need'), 10, 5, w + 'the need', 'rec' + i + 'Need');
+    miss(!p2v_(s, 'rec' + i + 'Rec'), 10, 5, w + 'the plan', 'rec' + i + 'Rec');
+    miss(!p2v_(s, 'rec' + i + 'Reason'), 10, 5, w + 'your reason', 'rec' + i + 'Reason');
+    miss(!p2v_(s, 'dec' + i + 'Go'), 10, 5, 'Client\u2019s decision' + c + ': taking it, later or declined', 'dec' + i + 'Go');
+    miss(!!p2v_(s, 'dec' + i + 'Go') && !p2v_(s, 'dec' + i + 'Reason'), 10, 5, 'Client\u2019s reason for the decision' + c, 'dec' + i + 'Reason');
+  });
+  miss(!s.replaceCover, 10, 5, 'Replacement question, Yes or No', 'replaceCover');
+  // Page 6 — the client's declaration
+  miss(!s.finalDecide, 10, 6, 'Client\u2019s choice, to proceed or not', 'finalDecide');
+  return out;
+}
+/** Everything still needed on advice on one need, in the order of the form. */
+function rrbAdvMissing() { return rrbP2Missing().map(m => Object.assign({ page: 2 }, m)).concat(rrbAdvRest()); }
+function advPages_(m) {
+  const p = m.map(x => x.page).filter((x, i, a) => a.indexOf(x) === i).sort();
+  return (p.length > 1 ? 'pages ' + p.slice(0, -1).join(', ') + ' and ' : 'page ') + p[p.length - 1];
+}
+
 /** How page 2 prints on advice on one need: 'full', 'partial' (the advisor is
  *  still working on it) or 'old' (filed before the rule, printed as it was). */
 function rrbP2Print_(s) {
@@ -9414,20 +9478,20 @@ function rrbP2Print_(s) {
 
 /** True while an advisor's advice-on-one-need case must not reach a signature. */
 function rrbP2Held() {
-  return typeof MODE !== 'undefined' && MODE === 'agent' && state.appType === 'advice' && rrbP2Missing().length > 0;
+  return typeof MODE !== 'undefined' && MODE === 'agent' && state.appType === 'advice' && rrbAdvMissing().length > 0;
 }
 /** Stops a download or print of an unfinished page 2 and says what is missing. */
 function rrbP2Stop() {
   if (!rrbP2Held()) return false;
-  const m = rrbP2Missing();
+  const m = rrbAdvMissing(), pages = advPages_(m), Pages = pages[0].toUpperCase() + pages.slice(1);
   if (typeof closePreview === 'function') closePreview();
   document.querySelectorAll('.section').forEach(x => x.classList.toggle('open', +x.getAttribute('data-section') === m[0].sec));
   jumpToSection(m[0].sec);
   showGateNotice(m[0].sec, m.filter(x => x.sec === m[0].sec).map(x => x.label));
   const res = document.getElementById('submitResult');
-  if (res) res.innerHTML = '<span style="color:var(--danger)"><strong>Page 2 is not complete yet.</strong> The form can be downloaded once it is. Missing:<br>&bull; ' +
+  if (res) res.innerHTML = '<span style="color:var(--danger)"><strong>' + Pages + (/s /.test(pages) ? ' are' : ' is') + ' not complete yet.</strong> The form can be downloaded once everything is filled in. Missing:<br>&bull; ' +
     m.map(x => escapeHtml(x.label)).join('<br>&bull; ') + '</span>';
-  showStatus('Page 2 is not complete: ' + m.length + ' to finish', false);
+  showStatus(Pages + ' not complete: ' + m.length + ' to finish', false);
   return true;
 }
 
@@ -9455,6 +9519,14 @@ function rrbP2Tap(what, val) {
   } else if (what === 'family') {
     if (p2familyStarted_(state)) { say('There are family details in the table. Clear them first.'); return; }
     state.p2NoFamily = state.p2NoFamily === 'Yes' ? '' : 'Yes';
+  } else if (what === 'assets') {
+    const on = state.includeAssets === 'No' && state.excludeAssetsReason === ADV_ASSET_REASON;
+    p2set_('includeAssets', on ? '' : 'No'); p2set_('excludeAssetsReason', on ? '' : ADV_ASSET_REASON);
+    if (typeof syncPillVisuals === 'function') syncPillVisuals();
+  } else if (what === 'goals') {
+    if (advGoalNone_(state)) p2set_('goal1Desc', '');
+    else if ([1, 2, 3, 4].some(i => advGoalRow_(state, i))) { say('There is a future need in the table. Clear it first.'); return; }
+    else p2set_('goal1Desc', 'None stated');
   } else if (what === 'ins') {
     const rows = p2insRows_(state);
     if (rows.some(r => r.started)) { say('There is a policy in the table. Clear it first.'); return; }
@@ -9487,7 +9559,11 @@ function p2mirror_(k) {
 /** Panels, taps and the signature hold. Called at the end of every calc(). */
 function rrbP2Render() {
   const advice = state.appType === 'advice', mine = (typeof MODE === 'undefined' || MODE === 'agent');
-  document.body.classList.toggle('ff-advice', advice && mine);
+  if (document.body.classList.contains('ff-advice') !== (advice && mine)) {
+    document.body.classList.toggle('ff-advice', advice && mine);
+    if (typeof renderRecCards === 'function') renderRecCards();      // the client's reason shows on every card here
+  }
+  document.body.classList.toggle('adv-noassets', state.includeAssets !== 'Yes');
   const hold = document.getElementById('p2SignHold'), sign = document.querySelector('[data-field="clientSignName"]');
   if (!advice || !mine) {
     if (hold) hold.style.display = 'none';
@@ -9504,7 +9580,7 @@ function rrbP2Render() {
   document.querySelectorAll('[data-p2-panel]').forEach(p => {
     const n = +p.getAttribute('data-p2-panel'), here = m.filter(x => x.sec === n), rest = m.length - here.length;
     const h = !held
-      ? '<b class="ok">&#10003; Page 2, Know Your Client, is complete</b><span>All six pages of the form will print, with page 2 filled in.</span>'
+      ? '<b class="ok">&#10003; Page 2, Know Your Client, is complete</b><span>All six pages of the form will print.</span>'
       : '<b>Page 2, Know Your Client, must be completed</b><span>The client chose one product or need only. Guardian&rsquo;s form still needs page 2 before the client can sign.</span>' +
         (here.length ? '<span class="lbl">Still to do here (' + here.length + ')</span><span class="list">' + here.map(go).join('') + '</span>'
                      : '<span class="ok">&#10003; This part is done.</span>') +
@@ -9513,8 +9589,18 @@ function rrbP2Render() {
     p.classList.toggle('done', !held);
     if (p.dataset.h !== h) { p.dataset.h = h; p.innerHTML = h; }
   });
+  const all = rrbAdvMissing(), rest = all.filter(x => x.page > 2);
+  document.querySelectorAll('[data-adv-panel]').forEach(p => {
+    const n = +p.getAttribute('data-adv-panel'), here = rest.filter(x => x.sec === n), name = { 6: 'Page 3', 9: 'Page 4', 10: 'Pages 5 and 6' }[n];
+    const h = !here.length ? '<b class="ok">&#10003; ' + name + (n === 10 ? ' are' : ' is') + ' complete</b>' + (n === 10 ? '' : '<span>The money figures may be left out.</span>')
+      : '<b>' + name + ' must be completed</b><span>' + (n === 10 ? 'Market conduct needs the recommendation, the reasons, the client&rsquo;s choice and the replacement answer on file.' : 'Only the money figures may be left out. These still need an answer before the client can sign.') +
+        '</span><span class="lbl">Still to do here (' + here.length + ')</span><span class="list">' + here.map(go).join('') + '</span>';
+    p.classList.toggle('done', !here.length);
+    if (p.dataset.h !== h) { p.dataset.h = h; p.innerHTML = h; }
+  });
   const rows = p2insRows_(state);
   const on = {
+    assets: state.includeAssets === 'No' && state.excludeAssetsReason === ADV_ASSET_REASON, goals: advGoalNone_(state),
     email: state.p2NoEmail === 'Yes' && !p2v_(state, 'email'), otherInc: p2incNone_(state),
     family: state.p2NoFamily === 'Yes' && !p2familyStarted_(state), ins: rows.some(r => r.none) && !rows.some(r => r.started)
   };
@@ -9524,19 +9610,21 @@ function rrbP2Render() {
     b.classList.toggle('on', yes); b.setAttribute('aria-pressed', yes ? 'true' : 'false');
   });
   if (hold) {
-    hold.style.display = held ? 'block' : 'none';
-    if (held) hold.innerHTML = '<strong>Page 2 comes first.</strong> ' + m.length + ' thing' + (m.length === 1 ? '' : 's') +
-      ' still to fill in before the client signs. <a href="javascript:void(0)" onclick="jumpToSection(' + m[0].sec + ')">Go to page 2</a>';
+    hold.style.display = all.length ? 'block' : 'none';
+    const h = all.length ? '<strong>Before the client signs</strong>, ' + all.length + ' thing' + (all.length === 1 ? '' : 's') + ' still to fill in on ' + advPages_(all) + ': ' +
+      all.slice(0, 6).map(go).join('; ') + (all.length > 6 ? '; and ' + (all.length - 6) + ' more' : '') + '.' : '';
+    if (hold.dataset.h !== h) { hold.dataset.h = h; hold.innerHTML = h; }
   }
   if (sign) {
-    if (held) { sign.disabled = true; sign.dataset.p2held = '1'; }
+    if (all.length) { sign.disabled = true; sign.dataset.p2held = '1'; }
     else if (sign.dataset.p2held) { sign.disabled = false; delete sign.dataset.p2held; }
   }
 }
 function rrbP2Go(sec, field) {
   jumpToSection(sec);
+  if (sec === 10 && typeof goCloseStep === 'function') goCloseStep(/^(rec|dec)/.test(field) ? 2 : 3);
   setTimeout(function () {
-    const el = document.querySelector('[data-field="' + field + '"]');
+    const el = /^(rec|dec)/.test(field) ? document.getElementById('recCards') : document.querySelector('[data-field="' + field + '"]');
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     try { el.focus({ preventScroll: true }); } catch (e) {}
@@ -9544,10 +9632,12 @@ function rrbP2Go(sec, field) {
 }
 
 function sectionGateMissing(n) {
-  // Advice on one need: page 2 of the form (Sections 2-4) is mandatory; 5-9 are
-  // waived and hidden, so never gate on them.
-  if (window.__adviceOnly && n >= 2 && n <= 4) return rrbP2Missing().filter(m => m.sec === n).map(m => m.label);
-  if (window.__adviceOnly && n >= 5 && n <= 9) return [];
+  // Advice on one need: only the money figures (Sections 5, 7 and 8) are waived.
+  if (window.__adviceOnly && n >= 2 && n <= 10) {
+    const m = rrbAdvMissing().filter(m => m.sec === n).map(m => m.label);
+    if (n === 10 && REP_DETECTED && state.repDeclConfirm !== 'Yes') m.push('Replacement — disclosure form not signed yet');
+    return m;
+  }
   const gates = SECTION_GATES[n] || [];
   return gates.filter(g => { try { return g.cond(); } catch(e){ return false; } }).map(g => g.label);
 }
@@ -9568,8 +9658,8 @@ function computeCompleteness() {
   let doneTotal = 0, reqTotal = 0;
   Object.keys(SECTION_GATES).forEach(function(key){
     const n = parseInt(key);
-    // Advice on one need: page 2 is counted below; 5-9 are hidden.
-    if (window.__adviceOnly && n >= 2 && n <= 9) return;
+    // Advice on one need: everything after Section 1 is counted below.
+    if (window.__adviceOnly && n >= 2 && n <= 10) return;
     const el = document.querySelector('[data-section="' + n + '"]');
     if (el && el.style.display === 'none') return;
     const gates = SECTION_GATES[n] || [];
@@ -9581,12 +9671,12 @@ function computeCompleteness() {
     sections.push({ n: n, title: SECTION_TITLES[n] || ('Section ' + n), done: done, req: req, missing: missing });
   });
   if (window.__adviceOnly) {
-    const p2 = rrbP2Missing();
-    [2, 3, 4].forEach(function(n){
+    const p2 = rrbAdvMissing();
+    [2, 3, 4, 6, 9, 10].forEach(function(n){
       const miss = p2.filter(function(m){ return m.sec === n; }).map(function(m){ return m.label; });
       const req = Math.max(RRB_P2_COUNT[n], miss.length);
       doneTotal += req - miss.length; reqTotal += req;
-      sections.push({ n: n, title: 'Page 2', done: req - miss.length, req: req, missing: miss });
+      sections.push({ n: n, title: { 6: 'Page 3', 9: 'Page 4', 10: 'Pages 5 and 6' }[n] || 'Page 2', done: req - miss.length, req: req, missing: miss });
     });
   }
   const pct = reqTotal > 0 ? Math.round((doneTotal / reqTotal) * 100) : 0;
@@ -9792,7 +9882,7 @@ function fieldsForSection(n) {
 }
 
 function isSectionComplete(n) {
-  if (state.appType === 'advice' && n >= 2 && n <= 4) return !rrbP2Missing().some(m => m.sec === n);
+  if (state.appType === 'advice' && n >= 2 && n <= 10) return !rrbAdvMissing().some(m => m.sec === n);
   const required = fieldsForSection(n);
   if (required.length === 0) {
     // No specific required fields — count engagement by non-defaulted fields,
@@ -10415,11 +10505,12 @@ function calc() {
   })();
 
   // ── "Specific Need Only" (advice-only): page 2 of the form (sections 2–4), then
-  //    straight to Recommendations (10) + Acknowledgement (11). 5–9 are waived. ──
+  //    the assets question (6), future needs and medical (9), then 10 and 11. ──
   (function(){
     const adviceOnly = state.appType === 'advice';
-    // Page 2 of the form (Sections 2-4) stays: it is mandatory on this path too.
-    const dataSecs = [5,6,7,8,9];
+    // Only the money figures go. The assets question (6), future needs and the
+    // medical question (9) are on Guardian's form and stay on this path too.
+    const dataSecs = [5,7,8];
     dataSecs.forEach(num => {
       const sec = document.querySelector('[data-section="' + num + '"]');
       if (sec) sec.style.display = adviceOnly ? 'none' : '';
@@ -15163,7 +15254,7 @@ function pf_pageFooter(n) {
 // cannot pass for one that is ready to sign.
 function pf_p2Note_() {
   return '<div style="border:1.5pt solid #B91C1C; color:#B91C1C; padding:1.5mm 2.5mm; margin:0 0 2mm; font-size:9pt; font-weight:700; line-height:1.3">' +
-    'Not ready for signature: page 2, Know Your Client, is not complete.</div>';
+    'Not ready for signature: ' + (state.appType === 'advice' && rrbAdvMissing().length ? advPages_(rrbAdvMissing()) : 'page 2') + ' not complete.</div>';
 }
 
 function buildPrintLayout() {
@@ -15296,12 +15387,28 @@ function buildPrintLayout() {
   // 1, and are drawn from a blank copy so nothing typed into a skipped section
   // ever prints for a client who chose not to disclose it.
   var s_full = s;
-  var pf_skipNote = '', pf_p2 = adviceOnly ? rrbP2Print_(s_full) : '';
+  var pf_ext = false, pf_assets = {}, pf_skipNote = '', pf_p2 = adviceOnly ? rrbP2Print_(s_full) : '';
   var s_skip = { fullName: s_full.adviceClientName || s_full.fullName || s_full.clientName || '' };
   if (adviceOnly) {
     pf_skipNote = '<div style="border:0.75pt solid #555; padding:1mm 2.5mm; margin:0 0 1.5mm; font-size:8pt; font-weight:700; line-height:1.3">' +
       'Not completed: the client chose to receive information relevant to a specific product or need only ' +
       '(page 1, Client&rsquo;s Choice 2).</div>';
+    // The questions on pages 3 and 4 print what was answered. Money figures and
+    // anything typed into a skipped section still never print. A case filed
+    // before they were asked has none of the answers and prints as it was.
+    pf_ext = pf_p2 !== 'old' && ((typeof MODE === 'undefined' || MODE === 'agent') || !!(s_full.includeAssets || s_full.medical));
+    if (pf_ext) {
+      pf_skipNote = pf_skipNote.replace('Not completed:', 'Money figures not completed:');
+      s_skip.includeAssets = s_full.includeAssets; s_skip.excludeAssetsReason = s_full.includeAssets === 'No' ? s_full.excludeAssetsReason : '';
+      if (s_full.includeAssets === 'Yes') {
+        pf_assets = { totalAssets_calc: s_full.totalAssets_calc, totalDebts_calc: s_full.totalDebts_calc };
+        ADV_ASSETS.forEach(function (k) { pf_assets[k + 'Val'] = s_full[k + 'Val']; });
+        ADV_DEBTS.forEach(function (k) { pf_assets[k + 'Bal'] = s_full[k + 'Bal']; });
+      }
+      for (var gi = 1; gi <= 4; gi++) ['Need', 'Desc', 'Val', 'Tf'].forEach(function (k) { s_skip['goal' + gi + k] = s_full['goal' + gi + k]; });
+      if (s_full.medical === 'Yes') for (var mi = 1; mi <= 3; mi++) ['Person', 'Condition', 'Treatment'].forEach(function (k) { s_skip['med' + mi + k] = s_full['med' + mi + k]; });
+      else if (s_full.medical === 'No') s_skip.med1Condition = 'None';
+    }
     if (pf_p2 === 'old') s = s_skip;
     else {
       s = Object.assign({}, s_full, { fullName: s_full.fullName || s_skip.fullName });
@@ -15470,7 +15577,7 @@ function buildPrintLayout() {
   html += '</div>'; // end page 2
 
   // ─────── PAGE 3: Cash Flow + Budget + Assets/Liabilities ───────
-  if (adviceOnly) s = s_skip;
+  if (adviceOnly) s = Object.assign({}, s_skip, pf_assets);
   html += '<div class="pf-page pf-sheet"><div class="pf-sheet-body">';
   html += pf_miniHeader();
   html += pf_skipNote;
@@ -15505,7 +15612,7 @@ function buildPrintLayout() {
 
   html += '<div class="pf-h2">Assets and Liabilities</div>';
   var inclYes = (String(s.includeAssets).toLowerCase() === 'yes' || s.includeAssets === true);
-  var inclNo = !inclYes && !adviceOnly;
+  var inclNo = adviceOnly ? String(s.includeAssets).toLowerCase() === 'no' : !inclYes;
   html += '<div style="font-size:9pt; margin-bottom:2mm">Would you like your assets and liabilities to be taken into consideration for the Needs Analysis and Recommendation(s)?</div>';
   html += '<div style="margin-bottom:2mm">' + pf_chk(inclNo) + ' No, please state reason: <span style="border-bottom:0.5pt solid #555; padding:0 6mm">' + pf$(s.excludeAssetsReason || '') + '</span></div>';
   html += '<div style="margin-bottom:3mm">' + pf_chk(inclYes) + ' Yes, please complete the details below:</div>';
@@ -15547,6 +15654,7 @@ function buildPrintLayout() {
   html += '</div>'; // end page 3
 
   // ─────── PAGE 4: Needs + Retirement + Future Needs + Medical ───────
+  if (adviceOnly) s = s_skip;
   html += '<div class="pf-page pf-sheet"><div class="pf-sheet-body">';
   html += pf_miniHeader();
   html += pf_skipNote;
@@ -15800,7 +15908,7 @@ function buildPrintLayout() {
 
   var repYes = (String(s.replaceCover).toLowerCase() === 'yes' || s.replaceCover === true);
   html += '<div style="margin-top:3mm; font-size:9pt">Would this/these policies replace any Life Insurance/Critical Illness coverage you have now? &nbsp;';
-  html += pf_chk(repYes) + ' Yes&nbsp;&nbsp;&nbsp;' + pf_chk(!repYes) + ' No</div>';
+  html += pf_chk(repYes) + ' Yes&nbsp;&nbsp;&nbsp;' + /* here No is ticked only when somebody answered No */ pf_chk(pf_ext ? /^no/i.test(String(s.replaceCover || '')) : !repYes) + ' No</div>';
 
   html += '</div>' + pf_pageFooter(5);   // the body, then the foot of the sheet
   html += '</div>'; // end page 5
@@ -17741,9 +17849,9 @@ function rrbReadiness() {
   need(!S.appType, 'Application Type (Section 1)');
   if (adviceOnly) need(!S.adviceClientName, 'Client Full Name (Section 1)');
   else            need(!S.clientName,       'Client Name (Section 1)');
-  if (adviceOnly) rrbP2Missing().forEach(function (m) {
+  if (adviceOnly) rrbAdvMissing().forEach(function (m) {
     if (m.field === 'fullName' && !S.adviceClientName) return;   // said once, above
-    blocking.push('Page 2, ' + m.label + ' (Section ' + m.sec + ')');
+    blocking.push('Page ' + m.page + ', ' + m.label + ' (Section ' + m.sec + ')');
   });
   need(!S.agentCode,    'Agent Code (Section 1)');
   need(!S.advisorName,  'Advisor Name (Section 1)');
@@ -17878,13 +17986,13 @@ function rrbRenderReadiness() {
   if (state.appType === 'advice') {
     // This function renders by SIDE EFFECT — it sets el.innerHTML and returns
     // nothing.
-    var p2 = rrbP2Missing().length;
+    var p2 = rrbAdvMissing().length;
     el.innerHTML =
       '<div style="border:1px solid ' + (ready ? '#A7F3D0;background:#F0FDF4' : '#FDE68A;background:#FFFBEB') +
       ';border-radius:12px;padding:14px 16px">' +
       '<div style="font-weight:800;font-size:14px;color:#0F172A">' + (ready ? '\u2713 Ready to complete' : 'Specific Need Only') + '</div>' +
       '<div style="font-size:13px;color:' + (ready ? '#065F46' : '#78350F') + ';margin-top:5px;line-height:1.55">' +
-      'Page 2, Know Your Client, the product, your reason for it, and both signatures. ' +
+      'Every page of the form except the money figures, and both signatures. ' +
       'This one does not go to a manager.</div>' +
       (r.blocking.length ? '<div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:800;color:#B91C1C;margin:12px 0 6px">' +
         (p2 ? 'Needed before the client can sign' : 'Needed before you can complete it') + '</div>' +
