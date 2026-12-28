@@ -121,6 +121,7 @@ function deskWebhook_(e) {
   try {
     lock.waitLock(25000);
     if (action === 'parse_priorities') return deskOut_(deskParsePriorities_(b));
+    if (action === 'bar') return deskOut_(deskBar_(b));
     if (action === 'preview') return deskOut_(deskPreview_(b, live));
     if (action === 'send_whatsapp' || action === 'send_email' || action === 'send_client') {
       if (action !== 'send_client') b.via = action === 'send_email' ? 'email' : 'whatsapp';
@@ -655,16 +656,43 @@ function deskParse_(s) {                         // "Key: value | Key: value" in
 var DESK_PRIORITIES = ['Protect my family', 'Pay off my home', 'Children\'s education', 'Health costs', 'Serious illness',
   'Income if disabled', 'Accident cover', 'Retirement income', 'Savings/investing'];
 function deskParsePriorities_(b) {
-  var text = String(b.text == null ? '' : b.text).slice(0, 200), picks = [];
+  /* respond.io does not read this script's answers back, so the result goes onto the contact: advisor_ff_pri holds the
+     needs in order and advisor_ff_status says pri_ok or pri_bad for the workflow's branch (28 Dec 2026, live test). */
+  var text = String(b.text ? b.text : (b.advisor_edit_value == null ? '' : b.advisor_edit_value)).slice(0, 200), picks = [];
   text.split(/[^0-9]+/).forEach(function (tok) {
     if (!tok || /0/.test(tok)) return;                       // 10, 0 and the like are not on the list
     tok.split('').forEach(function (d) { var n = +d; if (n >= 1 && n <= 9 && picks.indexOf(n) < 0 && picks.length < 5) picks.push(n); });
   });
-  if (!picks.length) return { ok: 'false' };
+  var contact = deskClean_(b.contactId).replace(/\D+/g, '');
+  if (!picks.length) {
+    try { deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [{ name: 'advisor_ff_status', value: 'pri_bad' }] }); } catch (x) {}
+    return { ok: 'false' };
+  }
   var labels = picks.map(function (n) { return DESK_PRIORITIES[n - 1]; });
-  try { deskProps_().setProperty('deskpri_' + deskClean_(b.contactId), JSON.stringify(labels)); } catch (e) {}
+  try { deskProps_().setProperty('deskpri_' + contact, JSON.stringify(labels)); } catch (e) {}
+  try { deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [
+    { name: 'advisor_ff_pri', value: labels.join(', ') }, { name: 'advisor_ff_status', value: 'pri_ok' }] }); } catch (x) {}
   return { ok: 'true', p1: labels[0], p2: labels[1] || 'No second priority', p3: labels[2] || '-', p4: labels[3] || '-', p5: labels[4] || '-',
     all: labels.join(', '), show: labels.map(function (l, i) { return (i + 1) + '. ' + l; }).join('\n') };
+}
+/* PROGRESS BAR (28 Dec 2026, Ricky: no blue; a percentage in the bar, 0 to 100 in steps of 5). Each part of the fact find
+   calls 'bar' with its key; the bar goes onto the contact (advisor_ff_bar) and the questions show {{$contact.advisor_ff_bar}},
+   so colours and wording change here with no workflow change. Orange below 40, yellow 40 to 75, green from 80. */
+var DESK_BAR = { start: 0, client: 10, about: 20, page2: 30, partner: 35, children: 40, cover: 50, extras: 60,
+  money: 70, priorities: 75, goals: 80, check: 85, recs: 90, done: 100 };
+function deskBarText_(p) {
+  var c = p < 40 ? '\uD83D\uDFE7' : p < 80 ? '\uD83D\uDFE8' : '\uD83D\uDFE9', n = Math.floor(p / 10), s = '';
+  for (var i = 0; i < n; i++) s += c;
+  s = (s + ' ' + p + '% ' + new Array(10 - n + 1).join('\u2B1C')).trim();
+  if (p >= 100) s += '\n_Fact find complete_'; else if (p >= 90) s += '\n_Almost finished_';
+  return s;
+}
+function deskBar_(b) {
+  var key = deskClean_(b.part).toLowerCase(), p = DESK_BAR[key];
+  if (p == null) return { ok: 'false' };
+  var contact = deskClean_(b.contactId).replace(/\D+/g, '');
+  try { deskRio_('put', '/contact/id:' + encodeURIComponent(contact), { custom_fields: [{ name: 'advisor_ff_bar', value: deskBarText_(p) }] }); } catch (x) {}
+  return { ok: 'true', pct: p };
 }
 
 function deskDate_(t) {
@@ -1609,7 +1637,7 @@ function deskClientEmail_(c, live) {
 
 function deskLive_() { return deskProp_('ADVISOR_DESK_LIVE').toLowerCase() === 'yes'; }
 function deskStage_() { return deskProp_('ADVISOR_DESK_STAGE').toLowerCase(); }
-var DESK_AGENT_STAGE_ACTIONS = ['preview', 'edit_open', 'edit_item', 'parse_priorities'];
+var DESK_AGENT_STAGE_ACTIONS = ['preview', 'edit_open', 'edit_item', 'parse_priorities', 'bar'];
 var DESK_AGENT_STAGE_SAY = ['send_whatsapp', 'send_email', 'send_client', 'agent_approved', 'client_link', 'check_phone'];
 var DESK_NOT_OPEN_YET = '📝 *Submit to client* is not open on WhatsApp yet.\n\nPlease take this fact find to your client\'s approval, your manager\'s check and DocuSign the way you do today. The form above is marked DRAFT, so it cannot be signed as it is.\n\nSay *preview* to see it again, or *edit* to change an answer.';
 var DESK_AGENT_SHEET = '1IdKIL-M3wj9IU1hdV-yUqQWJPMb5CdBG2v30i3k85lQ';   // Service Questionnaires: HELP868 Agents and Agent Skill Bank tabs
