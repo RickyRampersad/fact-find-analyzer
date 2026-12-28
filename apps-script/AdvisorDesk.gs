@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28a',
+  VERSION: '2026-12-28b',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -167,14 +167,17 @@ function deskWebhook_(e) {
       if (!num) { deskRioText_(contact, 'The client link is not switched on yet: HELP 868\'s WhatsApp number still has to be added. Tap *Do it myself* for now.'); return deskOut_({ ok: false, reason: 'no_number' }); }
       var code = 'FF-' + Utilities.getUuid().replace(/[^A-Z0-9]/gi, '').toUpperCase().replace(/[O0I1]/g, '').slice(0, 5);
       deskProps_().setProperty('ffinv_' + code, JSON.stringify({ agent: contact, agentName: deskClean_(b.advisorName), at: Date.now(), used: '' }));
+      deskProps_().setProperty('fflast_' + contact, code);
       var hello = 'Hello, I would like to start my needs check with the Advisor Desk. My code is ' + code + '.';
       var agentFirst = deskClean_(b.advisorName).split(/\s+/)[0] || 'your agent';
       deskRioText_(contact, '🔗 *Client link ready* (' + code + ')\nForward the next message to your client. It holds no client details, and it works for ' + DESK.CLIENT_LINK_DAYS + ' days. You get the answers here when your client finishes.');
       deskRioText_(contact, 'Hello. This is ' + deskClean_(b.advisorName) + ', your Guardian Life agent with the Ricky Rampersad Branch.\n\nPlease tap the link below to complete a short needs check on WhatsApp with our Advisor Desk. It takes about 3 minutes and is all taps. Your answers come only to me.\n\nhttps://wa.me/' + num + '?text=' + encodeURIComponent(hello) + '\n\nThank you,\n' + agentFirst);
-      return deskOut_({ ok: true, code: code });
+      return deskOut_({ ok: true, code: code, ff_code: code });
     }
     if (action === 'client_claim') {
       var cc = deskClean_(b.advisor_ff_code).toUpperCase().match(/FF-[A-Z2-9]{5}/), inv = null;
+      /* TEST, one chat as agent and client: the automatic check may not carry the code, so use this chat's newest link. */
+      if (!cc && !live && deskClean_(b.test_client_name) && deskProp_('fflast_' + contact)) cc = [deskProp_('fflast_' + contact)];
       if (cc) { try { inv = JSON.parse(deskProp_('ffinv_' + cc[0]) || 'null'); } catch (x) { inv = null; } }
       var fresh = inv && Date.now() - inv.at < DESK.CLIENT_LINK_DAYS * 86400000;
       if (!fresh || (inv.used && String(inv.used) !== String(contact))) {
