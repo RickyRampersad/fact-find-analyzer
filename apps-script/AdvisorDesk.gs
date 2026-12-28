@@ -1712,3 +1712,8 @@ function deskDiag() {
   Logger.log(out.join('\n'));
   return out.join('\n');
 }
+
+/* The on and off switch for saving fact finds to FactFind360 drafts (28 Dec 2026). Run from the editor.
+   While ADVISOR_DESK_LIVE is not yes, only the test chat (the Branch Manager's own number) is served, so only it saves. */
+function deskSiteDraftsOn() { deskProps_().setProperty('ADVISOR_DESK_SITE_DRAFTS', 'yes'); Logger.log('FactFind360 drafts save: on'); }
+function deskSiteDraftsOff() { deskProps_().deleteProperty('ADVISOR_DESK_SITE_DRAFTS'); Logger.log('FactFind360 drafts save: off'); }
