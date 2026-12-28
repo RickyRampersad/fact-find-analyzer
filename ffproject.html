@@ -15303,7 +15303,7 @@ function buildPrintLayout() {
       s = Object.assign({}, s_full, { fullName: s_full.fullName || s_skip.fullName });
       if (pf_p2 === 'full') {                       // a tap, or a filed case's blank, prints as words
         if (!p2v_(s, 'email')) s.email = 'None';
-        if (!p2familyStarted_(s)) s.spouseName = 'Not applicable';
+        if (!p2familyStarted_(s)) s.spouseName = 'N/A';
       }
       for (var ino = 1; ino <= 3; ino++)            // the activity line carries the type when there is one
         if (p2v_(s, 'otherInc' + ino + 'Type') && !/^none$/i.test(p2v_(s, 'otherInc' + ino + 'Src')))
@@ -15381,7 +15381,7 @@ function buildPrintLayout() {
     html += '<th colspan="2">Gender</th><th>Employment Status</th>';
     html += '<th colspan="3">Monthly Income Range</th></tr>';
     html += '<tr><th>&nbsp;</th><th>&nbsp;</th><th>&nbsp;</th>';
-    html += '<th style="text-align:center">Male</th><th style="text-align:center">Female</th>';
+    html += '<th style="text-align:center;white-space:nowrap">Male</th><th style="text-align:center;white-space:nowrap">Female</th>';
     html += '<th>(See options above)</th>';
     html += '<th>Below $7,500</th><th>$7,501 to $15,000</th><th>$15,001 &amp; above</th></tr></thead><tbody>';
 
@@ -15400,7 +15400,7 @@ function buildPrintLayout() {
                                  : (ir.indexOf('7,501') >= 0 || ir.indexOf('7501') >= 0 || ir === 'mid');
       var band3 = irNum !== null ? irNum > 15000 : (ir.indexOf('15,001') >= 0 || ir.indexOf('15001') >= 0 || ir === 'high');
       return '<tr>' +
-        '<td><strong>' + label + '</strong></td>' +
+        '<td style="white-space:nowrap"><strong>' + label + '</strong></td>' +
         '<td>' + pf$(name || '') + '</td>' +
         '<td>' + pf_dateStr(dob) + '</td>' +
         '<td style="text-align:center">' + pf_chk(male) + '</td>' +
