@@ -29,7 +29,7 @@
  * INSTALL: see deskCheck. Every name here starts with desk.
  */
 var DESK = {
-  VERSION: '2026-12-28j',
+  VERSION: '2026-12-28l',
   TAB: 'Advisor Desk (TEST)',
   HEAD: ['Case', 'Version', 'Saved', 'Action', 'Advisor contact', 'Advisor', 'Client', 'Client contact', 'Mode', 'Missing', 'PDF file', 'Sent', 'Result', 'Detail'],
   FOLDER: 'RR Branch Advisor Desk (TEST)',
@@ -94,13 +94,29 @@ function deskWebhook_(e) {
   var b; try { b = JSON.parse(raw || '{}'); } catch (err) { return deskStop_('not_json', '', raw.slice(0, 60)); }
   var live = deskLive_();
   var contact = deskClean_(b.contactId || b.contact_id || b.id).replace(/\D+/g, '');
-  if (!live && deskTesters_().indexOf(contact) < 0) return deskStop_('not_a_test_chat', contact, 'action ' + deskClean_(b.action).slice(0, 20));
+  var tester = deskTesters_().indexOf(contact) > -1, agentStage = !live && !tester && deskStage_() === 'agents';
+  if (!live && !tester && !agentStage) return deskStop_('not_a_test_chat', contact, 'action ' + deskClean_(b.action).slice(0, 20));
   /* Everything else is read from the contact in respond.io, not from the post, so nothing typed can break it. */
   var who = deskRio_('get', '/contact/id:' + encodeURIComponent(contact));
   if (!who) return deskStop_('contact_not_found', contact, '');
-  (who.custom_fields || []).forEach(function (f) { if (b[f.name] == null) b[f.name] = f.value == null ? '' : f.value; });
-  b.advisorName = b.advisorName || deskClean_([who.firstName, who.lastName].join(' '));
   var action = deskClean_(b.action || b.advisor_desk_action || 'preview').toLowerCase();
+  if (agentStage) {
+    /* AGENTS STAGE (28 Dec 2026, Ricky: launch today for agents, stopping at the draft form). Only an agent on the front desk's
+       active list (HELP868 Agents, by WhatsApp number) who is also on DESK_AGENTS with a manager, and active in the Agent Skill Bank,
+       is served. Only the draft preview and edits run; sending to a client, the client link and approvals stay closed. */
+    var ag = deskAgentByPhone_(who.phone);
+    if (!ag) return deskStop_('not_an_agent', contact, 'action ' + action.slice(0, 20));
+    if (DESK_AGENT_STAGE_ACTIONS.indexOf(action) < 0) {
+      if (DESK_AGENT_STAGE_SAY.indexOf(action) > -1) deskRioText_(contact, DESK_NOT_OPEN_YET);
+      return deskOut_({ ok: false, reason: 'not_open_yet' });
+    }
+    live = true;                                         // real labels; email to the agent's own branch address only
+    b.advisorEmail = ag.email; b.advisorName = ag.name; b.advisorCode = ag.code; b.agentStage = 'yes';
+    (who.custom_fields || []).forEach(function (f) { if (b[f.name] == null) b[f.name] = f.value == null ? '' : f.value; });
+  } else {
+    (who.custom_fields || []).forEach(function (f) { if (b[f.name] == null) b[f.name] = f.value == null ? '' : f.value; });
+    b.advisorName = b.advisorName || deskClean_([who.firstName, who.lastName].join(' '));
+  }
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
@@ -326,9 +342,17 @@ function deskPreview_(b, live) {
     : '⚠️ The form could not be added to this chat just now. It is in your email. Say *preview* to try again.') +
     (c.pageTwo.length ? '\n\n⚠️ *Page two (Know Your Client) is not complete*, so *Submit to client* stays closed:\n' + c.pageTwo.map(function (x) { return '• ' + x; }).join('\n') +
       '\nSay *page two* to fill these in.' : '\n✅ Page two (Know Your Client) is complete.') +
+    (b.agentStage === 'yes' ? '\n\n📝 This is your draft. *Submit to client* is not open on WhatsApp yet: take it to your client\'s approval, your manager\'s check and DocuSign the way you do today.' : '') +
     (waAdd ? '\n🔒 The advisor-only addendum (workings and what is still to collect) is above too. It is for you and your manager, never the client.' : ''));
+  /* FACTFIND360 MY DRAFTS (28 Dec 2026): after the agent has the preview, the same fact find is saved as their website draft.
+     Off unless ADVISOR_DESK_SITE_DRAFTS is yes. It runs last and never stops the preview. */
+  var siteDraft = '';
+  if (deskProp_('ADVISOR_DESK_SITE_DRAFTS').toLowerCase() === 'yes') {
+    try { var sAgent = deskSiteAgent_(b, live); siteDraft = !sAgent ? 'site draft: no agent' : deskSaveSiteDraft_(c, b, sAgent, true) ? 'site draft saved' : 'site draft not saved'; }
+    catch (e) { siteDraft = 'site draft error'; Logger.log('site draft: %s', e); }
+  }
   deskLog_(c.id, c.version, 'preview', advisor, c.advisorName, client, '', c.mode, c.missing.join('; '), file.getId(),
-    (wa ? 'WhatsApp PDF; ' : '') + (to ? 'email ' + (live ? 'advisor' : 'test address') : ''), 'ok', '');
+    [wa ? 'WhatsApp PDF' : '', to ? 'email ' + (live ? 'advisor' : 'test address') : '', siteDraft].filter(String).join('; '), 'ok', '');
   return { ok: true, caseId: c.id, version: c.version, whatsappPdf: wa, emailed: !!to, missing: c.missing.length };
 }
 
@@ -698,38 +722,28 @@ function deskSaveFor_(fund, years, rate) {       // monthly saving at the start 
 
 /* AGENT NUMBER (26 Dec 2026): the form's Agent # box. Taken from what the desk was sent, else from the FactFind360 agent
    list (codes and names only, copied from ffproject.html AGENT_ROSTER). Blank and listed as missing when neither has it. */
-var DESK_AGENTS = {
+var DESK_AGENTS = {   // 28 Dec 2026, Ricky: Akaash approves his team (Darryl, Malcolm, Fawwaz, Stephanie, Daniel, Rajiv); Ricky approves everyone else, Akaash included. People who have left are not listed.
   'ricky rampersad': { code: 'A00427', mgr: 'ricky' },
   'narissa mohammed': { code: 'A01066', mgr: 'ricky' },
-  'kerwyn ramroach': { code: 'A01363', mgr: 'kerwyn' },
   'premchand dookran': { code: 'A03522', mgr: 'ricky' },
-  'akaash kalladeen': { code: 'A06869', mgr: 'akaash' },
+  'akaash kalladeen': { code: 'A06869', mgr: 'ricky' },
   'joy barbara sammah': { code: 'A07347', mgr: 'ricky' },
   'faizal mohammed': { code: 'A07350', mgr: 'ricky' },
   'meera persad khan': { code: 'A08413', mgr: 'ricky' },
   'petra chadee': { code: 'A09088', mgr: 'ricky' },
-  'gary sookdeo': { code: 'A09281', mgr: 'gary' },
   'randolph gonzales': { code: 'A09311', mgr: 'ricky' },
   'neil ramnanan': { code: 'A10024', mgr: 'ricky' },
-  'dhalina heeraman': { code: 'A10338', mgr: 'kerwyn' },
   'varun seegolam': { code: 'A10428', mgr: 'ricky' },
-  'anthony simmons': { code: 'A10934', mgr: 'kerwyn' },
   'darryl manick': { code: 'A11238', mgr: 'akaash' },
-  'tricia baksh': { code: 'A11801', mgr: 'gary' },
   'malcolm sooknanan': { code: 'A12001', mgr: 'akaash' },
-  'chris badaloo': { code: 'A12173', mgr: 'gary' },
   'fawwaz mohamed': { code: 'A12397', mgr: 'akaash' },
   'stephanie rajkumar': { code: 'A12408', mgr: 'akaash' },
-  'john boodhoo': { code: 'A12530', mgr: 'gary' },
   'jamil khan': { code: 'A12663', mgr: 'ricky' },
-  'crystal fraser': { code: 'A13063', mgr: 'kerwyn' },
-  'alyssa joseph': { code: 'A13088', mgr: 'gary' },
-  'naila samuel': { code: 'A13617', mgr: 'gary' },
   'daniel bhagwandas': { code: 'A13682', mgr: 'akaash' },
   'felicia rampersad': { code: 'A13710', mgr: 'ricky' },
   'rajiv soodoo': { code: 'A14158', mgr: 'akaash' }
 };
-var DESK_MANAGERS = { ricky: 'Ricky Rampersad', akaash: 'Akaash Kalladeen', kerwyn: 'Kerwyn Ramroach (left the branch, Sept 2026)', gary: 'Gary Sookdeo' };
+var DESK_MANAGERS = { ricky: 'Ricky Rampersad', akaash: 'Akaash Kalladeen' };
 function deskAgentCode_(b) {
   var given = deskClean_(b.advisorCode);
   if (/^[A-Z]\d{4,6}$/i.test(given)) return given.toUpperCase();
@@ -1033,6 +1047,316 @@ function deskFormValues_(b) {
   return { fields: f, checks: checks, missing: missing, summary: summary, addendum: addendum, gaps: gaps, pageTwo: deskPageTwoGaps_(f, checks, b) };
 }
 
+/* ── FactFind360 "My drafts": the same fact find, saved as a website draft under the agent ─────────
+   WHY (28 Dec 2026, Ricky): "it's not a replacement, it's an enhancement ... when they log into FactFind 360. They will see
+   what they have done WhatsApp and what they have done on web." At the preview step the desk also writes the fact find into
+   FactFind360's own drafts tab (ffDrafts), under the agent who did it, in the website's own fields, marked as coming from
+   WhatsApp. The agent opens it under My drafts to check, sign and submit there. Off unless ADVISOR_DESK_SITE_DRAFTS is yes.
+   RULE: a range tapped on WhatsApp never goes into a figure box. The box stays empty, so the website asks for the exact
+   figure, and a line in deskNotes (agent-only) says what was tapped. Only figures the agent typed or picked exactly go in. */
+var DESK_SITE = {
+  NEED: [[/^income replacement/i, 'Income Replacement (Breadwinner) — Life'], [/^mortgage|^debt/i, 'Debt / Mortgage Protection — Life'],
+    [/^final expenses/i, 'Final Expenses / Estate Creation — Life'], [/^critical illness|^serious illness/i, 'Critical Illness'],
+    [/^health/i, 'Health / Medical Expenses'], [/^income if disabled|^accident|^income protection/i, 'Income Protection / Disability'],
+    [/^family income/i, 'Family Income Protection'], [/^retirement|^pension/i, 'Retirement / Pension (registered)'],
+    [/^education/i, 'Education Funding'], [/^savings/i, 'Savings / Wealth Accumulation']],
+  GOAL: [[/^protect my family/i, 'Life Insurance / Family Protection'], [/^pay off my home/i, 'Mortgage Protection'],
+    [/^children.?s education/i, 'Education Fund for Children'], [/^health costs/i, 'Health Insurance'],
+    [/^serious illness/i, 'Critical Illness Cover'], [/^income if (disabled|i can.?t work)|^accident cover/i, 'Income Protection / Disability'],
+    [/^retirement income/i, 'Retirement / Pension'], [/^savings/i, 'Investment / Wealth Building']],
+  PLAN: [[/^flexi term to (65|75|80|85)\b/i, 'Flexi Term — to age $1 (convertible)'], [/^keyman/i, 'Keyman / Buy-Sell (Flexi Term or Econolife funded)'],
+    [/^econolife (65|85)\b/i, 'Econolife $1 (Whole Life)'], [/^evolution\s*\+\s*investor/i, 'Liberator — Life Evolution w/ Investor (Saver)'],
+    [/^(liberator\s*)?life evolution$/i, 'Liberator — Life Evolution (Universal Life)'], [/^reliance (15|20|25) year/i, 'Reliance Plan — $1 Year (Family Income Protection)'],
+    [/^rejuvenator plus/i, 'Rejuvenator Plus (Critical Illness)'], [/^rejuvenator/i, 'Rejuvenator (Critical Illness)'],
+    [/^pa\b|^personal accident|^praesidia/i, 'Praesidia (Personal Accident)'], [/^lifecare quantum/i, 'Lifecare Quantum'], [/^provisor/i, 'Provisor'],
+    [/^global care plus/i, 'Global Care Plus (international health)'], [/^life secure/i, 'Life Secure (Registered Annuity / Pension)'],
+    [/^lifestyle pension$/i, 'Lifestyle Pension Plan'], [/^lifestyle pens(ion|\.)? se$/i, 'Lifestyle Pension — Special Edition'],
+    [/^lifestyle privilege/i, 'Lifestyle Privilege'], [/^tophat$/i, 'Tophat Executive Retirement Plan'], [/^tophat se$/i, 'Tophat — Special Edition'],
+    [/^tophat elite/i, 'Tophat Elite'], [/^spia registered/i, 'SPIA — Single Premium Immediate Annuity (registered)'],
+    [/^spia unregistered/i, 'SPIA — Single Premium Immediate Annuity (unregistered)'], [/^ipi tt/i, 'IPI — Individual Personal Investor (TT$)'],
+    [/^ipi us/i, 'IPI — US$ Individual Personal Investor']],
+  REASON: { 'closes the gap': 'Closes the gap between the cover the client needs and the cover they hold.', 'top priority': 'Meets the client\'s top priority.',
+    'fits the budget': 'Fits the client\'s budget.', 'protects the home': 'Protects the family home.', 'income if disabled': 'Pays an income if the client cannot work.',
+    'pays for education': 'Pays for the children\'s education.', 'builds retirement': 'Builds the client\'s retirement income.', 'builds savings': 'Builds the client\'s savings.',
+    'replaces lapsed plan': 'Replaces a plan that has lapsed.', 'tax relief': 'Gives the client tax relief on the contributions.' },
+  INSURER: { 'guardian life': 'Guardian Life', sagicor: 'Sagicor', maritime: 'Maritime', 'tatil life': 'Tatil Life', beacon: 'Beacon',
+    'pan-american': 'Pan-American (PALIG)', 'colonial (clico)': 'Colonial Fire (CLICO)' },
+  OTHER_INC: [[/^rental/i, 'Rental property'], [/^business/i, 'Business / Self-employment'], [/^invest/i, 'Investments / Dividends'],
+    [/^pension/i, 'Pension / Annuity'], [/^commission/i, 'Commission / Freelance'], [/^other/i, 'Other']],
+  ASSET_REASON: 'Client asked for advice on one product or need only',          // the page's ADV_ASSET_REASON, word for word
+  MAX_JSON: 49000
+};
+function deskSiteMap_(list, t) {
+  t = deskClean_(t); var hit = '';
+  list.some(function (r) { var m = t.match(r[0]); if (m) { hit = r[1].replace(/\$(\d)/g, function (a, n) { return m[+n] || ''; }); return true; } return false; });
+  return hit;
+}
+function deskSiteIsRange_(t) { return /\bto\b|under|or more|over|less than|\d\s*[kKmM]\b/i.test(String(t || '')); }
+function deskSiteExact_(t) {                       // a typed or picked single figure ("$500,000", "845.50") as plain digits, else ''
+  t = deskClean_(t).replace(/^\$\s*/, '');
+  if (!t || deskSiteIsRange_(t) || !/^\d[\d,]*(\.\d{1,2})?$/.test(t)) return '';
+  return t.replace(/,/g, '');
+}
+function deskSiteIso_(ddmmyyyy) { var d = deskDate_(ddmmyyyy); return d ? d.slice(6) + '-' + d.slice(3, 5) + '-' + d.slice(0, 2) : ''; }
+function deskSiteMode_(t) {
+  t = String(t || '');
+  return /semi|half/i.test(t) ? 'Semi-Annual' : /quarter/i.test(t) ? 'Quarterly' : /annual|year/i.test(t) ? 'Annual' : /month/i.test(t) ? 'Monthly' : '';
+}
+
+/* The desk's answers b as FactFind360 website fields. agent: { code, name, email }. */
+function deskSiteDraft_(b, agent) {
+  agent = agent || {};
+  var s = {}, dn = [], notes = [];
+  var you = deskParse_(b.advisor_ff_you), money = deskParse_(b.advisor_ff_money), kyc = deskParse_(b.advisor_ff_kyc);
+  var pa = deskParse_(b.advisor_ff_partner), kd = deskParse_(b.advisor_ff_children);
+  var exRaw = deskClean_(b.advisor_ff_extras), ex = /not asked/i.test(exRaw) ? {} : deskParse_(exRaw);
+  var mode = deskClean_(b.advisor_ff_mode), pad = /product advice/i.test(mode), quick = !pad && !/full/i.test(mode);
+  var none = function (t) { return /^\s*(-|none|no|not asked.*)?\s*$/i.test(String(t == null ? '' : t)); };
+  var band = function (label, t, ask) { t = deskClean_(t); if (t && !none(t) && !/^(not sure|prefer)/i.test(t)) dn.push(label + ': ' + t + ' (range from WhatsApp): ' + ask); };
+  var hh = deskClean_(b.advisor_ff_hh) || deskClean_(you.household);
+  if (/^just me/i.test(hh)) hh = 'Single';
+
+  /* Section 1 */
+  var client = deskClean_(b.advisor_client_name).slice(0, 120);
+  s.appType = pad ? 'advice' : 'full';
+  s.ffScope = /couple|partner|parent|child|family/i.test(hh) ? 'Family' : 'Individual';
+  s.clientName = client; s.fullName = client;
+  s.interviewDate = Utilities.formatDate(new Date(), DESK.TZ, 'yyyy-MM-dd');
+  s.advisorName = deskClean_(agent.name); s.agentCode = deskClean_(agent.code).toUpperCase(); s.agentEmail = deskClean_(agent.email);
+
+  /* Section 2: Know Your Client */
+  var em = deskClean_(b.advisor_client_email);
+  if (/@/.test(em)) s.email = em.slice(0, 120);
+  else if (/^(none|no email|no e-?mail|n\/a)$/i.test(em)) s.p2NoEmail = 'Yes';
+  var ph = deskPhone_(b.advisor_client_phone);
+  if (ph) s.phone = ph.replace(/^\+1868(\d{3})(\d{4})$/, '(868) $1-$2');
+  var dob = deskSiteIso_(b.advisor_client_dob);
+  if (dob) s.dob = dob; else band('Age group', you.age, 'enter the date of birth.');
+  var ms = String(you.marital || '');
+  s.maritalStatus = /common/i.test(ms) ? 'Common-Law' : /married/i.test(ms) ? 'Married' : /divorc/i.test(ms) ? 'Divorced' : /widow/i.test(ms) ? 'Widowed'
+    : /separat/i.test(ms) ? 'Separated' : /single/i.test(ms) ? 'Single' : '';
+  var emp = String(you.employment || '');
+  s.empStatus = /part/i.test(emp) ? 'Part-time' : /self|business/i.test(emp) ? 'Self-Employed' : /full/i.test(emp) ? 'Full-time' : emp ? 'Other' : '';
+  if (/business owner/i.test(emp)) s.ownsBusiness = 'Yes';
+  var occ = deskClean_(kyc.occupation).replace(/[|]/g, ' ').slice(0, 60);
+  if (/^(-|none|no|n\/a|na|nil)$/i.test(occ)) occ = '';
+  s.occupation = occ || (/retired/i.test(emp) ? 'Retired' : /not working/i.test(emp) ? 'Not working' : '');
+  if (!s.occupation && you['job type']) dn.push('Job type picked on WhatsApp: ' + you['job type'] + '. Enter the job title.');
+  if (/^no income/i.test(you.income || '')) s.monthlyIncome = '0';
+  else if (deskSiteExact_(you.income)) s.monthlyIncome = deskSiteExact_(you.income);
+  else band('Monthly income', you.income, 'enter the exact figure.');
+  if (you.tobacco) dn.push('Tobacco or nicotine in the last 12 months: ' + you.tobacco + ' (from WhatsApp).');
+  /* other income: page two's taps, or the full fact find's extras */
+  var oi = String(kyc['other income'] || ''), oiw = kyc['other activity'] || '', oia = kyc['other amount'] || '';
+  if (!oi && ex['other inc']) { oi = /^none/i.test(ex['other inc']) ? 'None' : 'Yes'; oiw = /^none/i.test(ex['other inc']) ? '' : ex['other inc']; }
+  if (/^(none|no)\b/i.test(oi)) s.otherInc1Src = 'None';
+  else if (/^yes/i.test(oi)) {
+    s.otherInc1Type = deskSiteMap_(DESK_SITE.OTHER_INC, oiw);
+    s.otherInc1Src = deskClean_(oiw).slice(0, 60) || '';
+    if (deskSiteExact_(oia)) s.otherInc1Amt = deskSiteExact_(oia);
+    else if (oia) band('Other income' + (oiw ? ' (' + oiw.toLowerCase() + ')' : ''), oia + ' a month', 'enter the exact monthly amount.');
+    else dn.push('Other income' + (oiw ? ' (' + oiw.toLowerCase() + ')' : '') + ': amount not asked on WhatsApp. Enter the monthly amount.');
+  }
+
+  /* Section 3: spouse and dependants */
+  var sp = deskPeople_(b.advisor_ff_spouse, 1)[0], kids = deskPeople_(b.advisor_ff_kids, 4);
+  if (sp) {
+    s.spouseName = sp.name; s.spouseDob = deskSiteIso_(sp.typed);
+    if (!s.spouseDob) dn.push('Spouse\'s date of birth was typed as "' + sp.typed + '", which is not a real date: enter it.');
+    s.spouseGender = /^f/i.test(pa.sex || '') ? 'F' : /^m/i.test(pa.sex || '') ? 'M' : sp.sex;
+    var pe = String(pa.employment || '');
+    s.spouseEmpStatus = /part/i.test(pe) ? 'Part-time' : /self|business/i.test(pe) ? 'Self-Employed' : /full/i.test(pe) ? 'Full-time'
+      : /not working|retired/i.test(pe) ? 'Not Employed' : '';
+    if (/^no income/i.test(pa.income || '')) s.spouseMonthlyIncome = '0';
+    else band('Spouse\'s monthly income', pa.income, 'enter the exact figure.');
+    if (pa['job type'] && !/not working/i.test(pa['job type'])) dn.push('Spouse\'s job type picked on WhatsApp: ' + pa['job type'] + '.');
+    if (pa.tobacco) dn.push('Spouse: tobacco or nicotine in the last 12 months: ' + pa.tobacco + ' (from WhatsApp).');
+  }
+  kids.slice(0, 3).forEach(function (k, i) {
+    var n = i + 1; s['child' + n + 'Name'] = k.name; s['child' + n + 'Dob'] = deskSiteIso_(k.typed); if (k.sex) s['child' + n + 'Gender'] = k.sex;
+    if (!s['child' + n + 'Dob']) dn.push('Child ' + n + '\'s date of birth was typed as "' + k.typed + '", which is not a real date: enter it.');
+  });
+  if (kids.length > 3) dn.push('More children were typed than the form holds (3): ' + kids.slice(3).map(function (k) { return k.name; }).join(', ') + '.');
+  var edu = String(kd.education || '');
+  if (/gate/i.test(edu)) s.eduTier = 'local_gate'; else if (/self/i.test(edu)) s.eduTier = 'local_self'; else if (/abroad/i.test(edu)) s.eduTier = 'abroad';
+  var od = String(kd['other dependants'] || '');
+  if (od && !/^(no|none)/i.test(od)) {
+    s.dep1Rel = /parent/i.test(od) && !/grand/i.test(od) ? 'Parent' : /grand/i.test(od) ? 'Grandparent' : /sibling/i.test(od) ? 'Sibling' : 'Other';
+    dn.push('Other dependant from WhatsApp: ' + od + '. Enter their name, age and gender.');
+  }
+  if (!sp && !kids.length && /^single$/i.test(hh) && !s.dep1Rel) s.p2NoFamily = 'Yes';
+
+  /* Section 4: existing insurance, up to 4 policies */
+  var pols = [b.advisor_ff_policies, b.advisor_ff_pol2, b.advisor_ff_pol3, b.advisor_ff_pol4].map(deskClean_).filter(function (p) { return p && p !== '-'; });
+  if (!pols.length || /^none/i.test(pols[0])) s.ins1Co = 'NONE';
+  else if (/^not sure/i.test(pols[0])) dn.push('Existing insurance: the client was not sure whether they hold any cover. Confirm it, or tap No existing insurance.');
+  else pols.slice(0, 4).forEach(function (p, i) {
+    var n = i + 1, parts = p.replace(/^policy\s*\d+:\s*/i, '').split(/,\s+/), o = {};
+    if (parts.length >= 5) o = { insurer: parts[0], type: parts[1], owner: parts[2], kind: parts[3], cover: String(parts[4] || '').replace(/^cover\s*/i, ''),
+      premium: String(parts[5] || '').replace(/\/mo$/, ''), status: parts[6] || '', action: parts[7] || '' };
+    else o = { type: p.slice(0, 60) };
+    var what = 'Policy ' + n + (o.insurer && !/not given/i.test(o.insurer) ? ' (' + o.insurer + (o.type && !/not given/i.test(o.type) ? ', ' + o.type.toLowerCase() : '') + ')' : '');
+    var co = DESK_SITE.INSURER[String(o.insurer || '').toLowerCase()] || '';
+    if (co) s['ins' + n + 'Co'] = co;
+    else dn.push(what + ': insurer ' + (/^other$/i.test(o.insurer || '') ? 'was "Other" on WhatsApp' : 'not given') + '. Pick the company.');
+    var own = String(o.owner || '');
+    s['ins' + n + 'Owner'] = /spouse|partner/i.test(own) ? 'Spouse' : /joint/i.test(own) ? 'Joint' : /child/i.test(own) ? 'Child' : /client/i.test(own) ? 'Client' : '';
+    if (o.type && !/not given/i.test(o.type)) s['ins' + n + 'Type'] = (o.type.replace(/\s*\(type not given\)/i, '') + (/group/i.test(o.kind || '') ? ' (group at work)' : '')).slice(0, 60);
+    else dn.push(what + ': type of plan not given. Enter it.');
+    var sum = deskSiteExact_(o.cover);
+    if (sum) s['ins' + n + 'Sum'] = sum;
+    else if (o.cover && !/not applicable|not given/i.test(o.cover)) band(what + ' sum assured', o.cover, 'enter the exact sum assured.');
+    if (/paid by employer/i.test(o.premium || '')) { s['ins' + n + 'Prem'] = '0'; s['ins' + n + 'Mode'] = 'Monthly'; dn.push(what + ': premium paid by the employer.'); }
+    else if (deskSiteExact_(o.premium)) { s['ins' + n + 'Prem'] = deskSiteExact_(o.premium); s['ins' + n + 'Mode'] = 'Monthly'; }
+    else if (o.premium && !/not given/i.test(o.premium)) band(what + ' premium', o.premium + ' a month', 'enter the exact premium and how it is paid.');
+    var st = String(o.status || '');
+    s['ins' + n + 'Status'] = /^active/i.test(st) ? 'Active' : /lapsed/i.test(st) ? 'Lapsed' : /paid.?up/i.test(st) ? 'Paid-Up' : '';
+    if (!s['ins' + n + 'Status'] && st && !/not given/i.test(st)) dn.push(what + ': status "' + st + '" on WhatsApp. Confirm it.');
+    if (/review/i.test(o.action || '')) dn.push(what + ': the client wants to review it. A replacement is compared in writing first.');
+  });
+  if (pols.length > 4) dn.push('More than 4 policies were recorded; the form holds 4.');
+
+  /* Sections 5 and 6: money, budget and assets (ranges stay out of the boxes) */
+  if (!pad) {
+    band('Monthly household expenses', money.expenses, 'enter the exact figure.');
+    band('Mortgage balance', money.mortgage, 'enter the exact balance.');
+    band('Other loans', money['other loans'], 'enter each loan\'s exact balance.');
+    if (money['loans insured'] && !/^no loans/i.test(money['loans insured'])) dn.push('Loans paid off by insurance at death: ' + money['loans insured'] + ' (from WhatsApp).');
+    band('Budget for protection and savings', /^\$|under|or more/i.test(money.budget || '') ? money.budget + ' a month' : '', 'enter the exact yearly amount and its source.');
+    if (money['emergency fund']) dn.push('Emergency fund: ' + money['emergency fund'] + ' of expenses (from WhatsApp).');
+  }
+  var p12 = /^(yes|no)\b/i.test(deskClean_(b.advisor_ff_p12)) ? deskClean_(b.advisor_ff_p12) : '', plans = String(ex.plans || '');
+  if (/^no\b/i.test(p12) || (!/^yes/i.test(p12) && /^none/i.test(plans))) s.futureFactors = 'No';
+  else if (/^yes/i.test(p12) || (plans && !/^none/i.test(plans))) {
+    var what12 = p12.replace(/^yes\s*:?\s*/i, '') || plans;
+    s.futureFactors = 'Yes';
+    s.futureFactorsRemarks = 'Expected in the next 12 months: ' + (what12 ? what12.charAt(0).toLowerCase() + what12.slice(1) : 'a change') + '.';
+    dn.push('Next 12 months: ' + (what12 || 'a change') + ' expected. Add the details in the remarks.');
+  }
+  if (pad) { s.includeAssets = 'No'; s.excludeAssetsReason = DESK_SITE.ASSET_REASON; }
+  else if (!quick && exRaw && !/not asked/i.test(exRaw)) {
+    s.includeAssets = 'Yes';
+    var home = exRaw.match(/Home:\s*(.+?),\s*value\s*([^|]+)/i);
+    if (home) { dn.push('Home: ' + home[1].trim() + '.'); band('Property value', home[2].trim(), 'enter each property\'s value.'); }
+    band('Cash and savings', ex.cash, 'enter the exact amounts.');
+    band('Investments', ex.invest, 'enter the exact amounts.');
+  } else dn.push('Assets and liabilities were not asked on WhatsApp (quick review). Answer Yes or No and add them.');
+
+  /* Section 8: retirement (full fact find) */
+  var ret = exRaw.match(/Retire at\s*(\d+)\s*on\s*(\d+)\s*%/i);
+  if (ret && !pad) {
+    s.retPctIncome = ret[2];
+    if (dob) { var age = Math.floor((Date.now() - new Date(dob + 'T12:00:00Z').getTime()) / 31557600000); if (+ret[1] > age) s.retYears = String(+ret[1] - age); }
+    dn.push('Retirement age wanted: ' + ret[1] + '.');
+  }
+  if (!pad) {
+    band('NIS pension', b.advisor_ff_nis_amt ? b.advisor_ff_nis_amt + ' a month' : '', 'enter the NIS pension estimate.');
+    band('Work pension', b.advisor_ff_pension_amt ? b.advisor_ff_pension_amt + ' a month' : '', 'enter the exact amount.');
+    band('Retirement savings', b.advisor_ff_ret_savings, 'enter the exact amount.');
+  }
+
+  /* Section 9: future needs in the client's order, and the medical question */
+  var pri = String(money.priorities || '').split(/\s*,\s*/).filter(function (p, i, all) { return p && !/^(no second|nothing)/i.test(p) && all.indexOf(p) === i; }).slice(0, 5);
+  var goals = [];
+  pri.forEach(function (p) { var g = deskSiteMap_(DESK_SITE.GOAL, p); if (g && goals.indexOf(g) < 0 && goals.length < 4) goals.push(g); });
+  goals.forEach(function (g, i) { s['goal' + (i + 1) + 'Need'] = g; s['goal' + (i + 1) + 'Desc'] = i ? 'Client\'s priority ' + (i + 1) : 'Client\'s top priority'; });
+  if (goals.length) dn.push('Future needs: pick the timeframe for each (not asked on WhatsApp).');
+  if (pad) {
+    s.adviceClientName = client; if (s.phone) s.adviceClientPhone = s.phone; if (s.email) s.adviceClientEmail = s.email;
+    s.adviceClientNeed = pri.map(function (p, i) { return (i + 1) + '. ' + p; }).join('; ');
+  }
+  var med = String(kyc.medical || ex.medical || '');
+  if (/^no\b/i.test(med)) s.medical = 'No';
+  else if (/^yes/i.test(med)) { s.medical = 'Yes'; dn.push('Medical: Yes on WhatsApp. Record the person, condition and treatment in person.'); }
+  else dn.push('Medical question: ' + (/prefer/i.test(med) ? 'the client preferred not to say on WhatsApp' : 'not asked on WhatsApp') + '. Ask in person.');
+
+  /* Section 10: recommendations, exactly as the agent picked them; the client's decision stays blank */
+  var recN = 0;
+  [b.advisor_rec1, b.advisor_rec2, b.advisor_rec3, b.advisor_rec4, b.advisor_rec5, b.advisor_rec6].forEach(function (r) {
+    r = deskClean_(r); if (!r || r === '-' || recN >= 6) return;
+    var o = deskParse_(r), plan = String(o.plan || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+    if (!plan || plan === '-') return;
+    var n = ++recN, site = deskSiteMap_(DESK_SITE.PLAN, plan) || plan;
+    var why = DESK_SITE.REASON[String(o.reason || '').toLowerCase()] || deskClean_(o.reason);
+    s['rec' + n + 'Pri'] = String(n);
+    s['rec' + n + 'Need'] = deskSiteMap_(DESK_SITE.NEED, o.need) || deskClean_(o.need);
+    var wh = String(o['for'] || '');
+    s['rec' + n + 'Who'] = /spouse|partner/i.test(wh) ? 'Spouse' : /joint/i.test(wh) ? 'Joint' : /child/i.test(wh) ? 'Child' : 'Client';
+    s['rec' + n + 'Rec'] = site;
+    var amt = deskSiteExact_(o.cover), pm = deskClean_(o.premium), pv = deskSiteExact_(pm.replace(/\s*(monthly|quarterly|semi-annual(ly)?|half-yearly|annual(ly)?|yearly)\s*$/i, ''));
+    if (amt) s['rec' + n + 'Amt'] = amt;
+    else if (o.cover && !/not applicable/i.test(o.cover)) band('Recommendation ' + n + ' (' + plan + ') cover', o.cover, 'enter the exact sum assured.');
+    if (pv) { s['rec' + n + 'Prem'] = pv; s['rec' + n + 'Mode'] = deskSiteMode_(pm) || 'Monthly'; }
+    else if (pm && /\d/.test(pm)) dn.push('Recommendation ' + n + ' (' + plan + ') premium "' + pm + '" is not an exact quote: enter Guardian\'s premium.');
+    else dn.push('Recommendation ' + n + ' (' + plan + '): enter Guardian\'s premium.');
+    if (why) s['rec' + n + 'Reason'] = why;
+    s['dec' + n + 'Plan'] = site; if (amt) s['dec' + n + 'Amt'] = amt; if (pv) s['dec' + n + 'Prem'] = pv;
+    if (site === plan) dn.push('Recommendation ' + n + ': "' + plan + '" is not on the website\'s plan list. Check the plan name.');
+    notes.push(site + (/^pa\b/i.test(plan) ? ' (' + plan + ')' : '') + ': ' + (why || 'reason to add.'));
+  });
+  if (recN) dn.push('Client\'s decision on each recommendation: left for the client.');
+  var rp = String(money.replacing || '');
+  if (/^yes/i.test(rp)) s.replaceCover = 'Yes'; else if (/^no\b/i.test(rp)) s.replaceCover = 'No';
+  else dn.push('Replacement question: ' + (/not sure/i.test(rp) ? 'the client was not sure' : 'not asked') + '. Ask whether any policy is being replaced.');
+  if (notes.length) s.notes = notes.join('\n');
+
+  /* how far along it is, on the questions the website checks first */
+  var done = [s.fullName, s.dob, s.maritalStatus, s.email || s.p2NoEmail, s.phone, s.empStatus, s.occupation, s.monthlyIncome,
+    s.otherInc1Src && (s.otherInc1Src === 'None' || s.otherInc1Amt), s.p2NoFamily || s.spouseName || s.child1Name, s.ins1Co || s.ins1Type,
+    s.includeAssets, s.goal1Need, s.medical, s.rec1Rec, s.replaceCover];
+  var progress = Math.round(done.filter(function (x) { return !!x; }).length / done.length * 100) / 100;
+  Object.keys(s).forEach(function (k) { if (s[k] === '' || s[k] == null) delete s[k]; });
+  return { state: s, notes: dn, client: client, progress: progress };
+}
+
+/* Who the website draft belongs to: an agent the front desk recognised by WhatsApp number, or, in the test chat, Ricky. */
+function deskSiteAgent_(b, live) {
+  var code = deskClean_(b.advisorCode).toUpperCase();
+  if (b.agentStage === 'yes' && /^[A-Z]\d{4,6}$/.test(code)) return { code: code, name: deskClean_(b.advisorName), email: deskClean_(b.advisorEmail) };
+  if (!live && deskTesters_().indexOf(deskClean_(b.contactId)) > -1) return { code: DESK_AGENTS['ricky rampersad'].code, name: 'Ricky Rampersad', email: DESK.TEST_TO, test: true };
+  return null;
+}
+
+/* Write or update the agent's FactFind360 draft (ffDrafts row: id, agent code, agent email, client, progress, created, updated,
+   payload JSON). Only ever the row this case made, and only while it is still that agent's. If the agent has saved it from the
+   website since, it is left alone and a new draft is made, so nothing they typed there is overwritten. held: the caller already
+   holds the script lock (the webhook does). Returns the draft id, or null. */
+function deskSaveSiteDraft_(c, b, agent, held) {
+  var lock = null;
+  try {
+    var sheet = typeof rrbDraftSheet_ === 'function' ? rrbDraftSheet_() : null;
+    if (!sheet || !c || !agent || !/^[A-Z]\d{4,6}$/i.test(String(agent.code || ''))) return null;
+    if (!held) { lock = LockService.getScriptLock(); if (!lock.tryLock(10000)) { lock = null; return null; } }
+    var d = deskSiteDraft_(b, agent), code = String(agent.code).toUpperCase(), now = new Date().toISOString();
+    var p = {}; Object.keys(d.state).forEach(function (k) { p[k] = d.state[k]; });
+    p.status = 'draft'; p.agentCode = code; p.agentEmail = deskClean_(agent.email); p.advisorName = deskClean_(agent.name);
+    p.waSource = 'whatsapp'; p.deskSource = 'Insurance Advisor Desk' + (agent.test ? ' (TEST)' : '');
+    p.deskNotes = d.notes.join('\n'); p.lastUpdated = now;
+    var json = JSON.stringify(p);
+    if (json.length > DESK_SITE.MAX_JSON) { p.deskNotes = String(p.deskNotes).slice(0, Math.max(0, p.deskNotes.length - (json.length - DESK_SITE.MAX_JSON) - 20)); json = JSON.stringify(p); }
+    if (json.length > DESK_SITE.MAX_JSON) return null;
+    var label = (agent.test ? 'TEST – ' : '') + (d.client || 'Client not named');
+    var rows = sheet.getDataRange().getValues(), at = -1, created = now;
+    var when = function (v) { var t = v instanceof Date ? v.getTime() : Date.parse(String(v || '')); return isNaN(t) ? 0 : t; };
+    if (c.siteDraftId) {
+      for (var i = 1; i < rows.length; i++) {
+        if (String(rows[i][0]) !== String(c.siteDraftId)) continue;
+        if (String(rows[i][1]).trim().toUpperCase() !== code) break;               // another agent's row: never touched
+        if (Math.abs(when(rows[i][6]) - when(c.siteDraftSaved)) > 2000) break;      // saved from the website since: keep their work
+        at = i; created = rows[i][5] instanceof Date ? rows[i][5].toISOString() : String(rows[i][5] || now); break;
+      }
+    }
+    var id = at > 0 ? String(c.siteDraftId) : Utilities.getUuid();
+    var row = [id, code, deskClean_(agent.email), label, String(d.progress), created, now, json];
+    if (at > 0) sheet.getRange(at + 1, 1, 1, row.length).setValues([row]); else sheet.appendRow(row);
+    c.siteDraftId = id; c.siteDraftSaved = now; deskSaveCase_(c);
+    return id;
+  } catch (e) {
+    Logger.log('deskSaveSiteDraft_: %s', e && e.stack || e);
+    return null;
+  } finally { if (lock) { try { lock.releaseLock(); } catch (x) {} } }
+}
+
 /* ── the PDF through the one-time address ───────────────────────────────────────────────────────── */
 
 function deskToken_(c, via, data) {
@@ -1263,6 +1587,37 @@ function deskClientEmail_(c, live) {
 /* ── small parts ────────────────────────────────────────────────────────────────────────────────── */
 
 function deskLive_() { return deskProp_('ADVISOR_DESK_LIVE').toLowerCase() === 'yes'; }
+function deskStage_() { return deskProp_('ADVISOR_DESK_STAGE').toLowerCase(); }
+var DESK_AGENT_STAGE_ACTIONS = ['preview', 'edit_open', 'edit_item'];
+var DESK_AGENT_STAGE_SAY = ['send_whatsapp', 'send_email', 'send_client', 'agent_approved', 'client_link', 'check_phone'];
+var DESK_NOT_OPEN_YET = '📝 *Submit to client* is not open on WhatsApp yet.\n\nPlease take this fact find to your client\'s approval, your manager\'s check and DocuSign the way you do today. The form above is marked DRAFT, so it cannot be signed as it is.\n\nSay *preview* to see it again, or *edit* to change an answer.';
+var DESK_AGENT_SHEET = '1IdKIL-M3wj9IU1hdV-yUqQWJPMb5CdBG2v30i3k85lQ';   // Service Questionnaires: HELP868 Agents and Agent Skill Bank tabs
+/* The agent writing from this WhatsApp number, or null. Active on the front desk's list AND on DESK_AGENTS AND active in the
+   Agent Skill Bank (which gives the branch's own e-mail for them). Kept 10 minutes. */
+function deskAgentByPhone_(phone) {
+  var d = String(phone || '').replace(/\D/g, ''); d = d.length >= 10 ? d.slice(-10) : d.length === 7 ? '868' + d : '';
+  if (!d) return null;
+  var cache = CacheService.getScriptCache(), key = 'deskag_' + d, hit = cache.get(key);
+  if (hit) return hit === '-' ? null : JSON.parse(hit);
+  var found = null;
+  try {
+    var ss = SpreadsheetApp.openById(deskProp_('ADVISOR_DESK_AGENT_SHEET') || DESK_AGENT_SHEET);
+    var norm = function (x) { var y = String(x || '').replace(/\D/g, ''); return y.length >= 10 ? y.slice(-10) : y.length === 7 ? '868' + y : ''; };
+    var no = '';
+    var v = ss.getSheetByName('HELP868 Agents').getDataRange().getValues(), h = v[0].map(function (x) { return String(x).toLowerCase().replace(/[^a-z]/g, ''); });
+    var cn = h.indexOf('agentno'), cp = h.indexOf('whatsappnumber'), ca = h.indexOf('active');
+    v.slice(1).forEach(function (r) { if (!no && norm(r[cp]) === d && (ca < 0 || /^yes$/i.test(String(r[ca]).trim()))) no = String(r[cn]).trim().toUpperCase(); });
+    if (no) {
+      var name = Object.keys(DESK_AGENTS).filter(function (k) { return DESK_AGENTS[k].code === no; })[0];
+      var bank = ss.getSheetByName('Agent Skill Bank').getDataRange().getValues(), bh = bank[0].map(function (x) { return String(x).toLowerCase().replace(/[^a-z]/g, ''); });
+      var bn = bh.indexOf('agentno'), ba = bh.indexOf('active'), be = bh.indexOf('email'), bm = bh.indexOf('agent');
+      var row = bank.slice(1).filter(function (r) { return String(r[bn]).trim().toUpperCase() === no && /^active$/i.test(String(r[ba]).trim()); })[0];
+      if (name && row) found = { code: no, name: String(row[bm]).replace(/^[^-]*-\s*/, '').trim() || name, email: /@/.test(String(row[be])) ? String(row[be]).trim() : '', mgr: DESK_AGENTS[name].mgr };
+    }
+  } catch (e) { Logger.log('deskAgentByPhone_: %s', e); return null; }
+  cache.put(key, found ? JSON.stringify(found) : '-', 600);
+  return found;
+}
 function deskTesters_() { return (deskProp_('ADVISOR_DESK_TEST_CONTACTS') || DESK.TEST_CONTACTS).split(/[\s,]+/).filter(String); }
 function deskFolder_() {
   var id = deskProp_('ADVISOR_DESK_FOLDER_ID');
