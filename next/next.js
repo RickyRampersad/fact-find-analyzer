@@ -178,8 +178,8 @@
     if (!hero) return;
     var s = sec(n), hint = s ? $('.section-title .hint', s) : null;
     $('.fx-hero-eye', hero).textContent = 'Stage ' + (vs.indexOf(STAGES[g]) + 1) + ' of ' + vs.length + ' · ' + STAGES[g].name;
-    $('.fx-hero-count', hero).textContent = 'Section ' + (o.indexOf(n) + 1) + ' of ' + o.length;
-    $('.fx-hero-num', hero).textContent = o.indexOf(n) + 1;
+    $('.fx-hero-count', hero).textContent = (o.length < 11 ? 'Step ' : 'Section ') + (o.indexOf(n) + 1) + ' of ' + o.length;
+    $('.fx-hero-num', hero).textContent = n;   // same number as the rail and the to-do links, also when sections are hidden
     $('h1', hero).textContent = titleOf(n);
     $('p', hero).textContent = hint ? hint.textContent.trim() : '';
     $('.fx-steps', hero).innerHTML = vs.map(function (st, i) {

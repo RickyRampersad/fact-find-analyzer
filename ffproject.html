@@ -2341,7 +2341,7 @@ const RAI_MASCOT = `<svg class="rai-avatar" viewBox="0 0 64 64" xmlns="http://ww
 (function(){try{var q=location.search,m=q.match(/[?&]ui=(next|classic)\b/),t=q.match(/[?&]theme=(plum|sapphire|ember|reef)\b/);
 if(m)localStorage.setItem('ff-ui',m[1]);if(t)localStorage.setItem('ff-theme',t[1]);
 var pref=localStorage.getItem('ff-ui'),isId=/[?&]id=/.test(q);if(isId?(m&&m[1]==='next'):pref!=='classic'){var h=document.documentElement,th=t?t[1]:'sapphire';if(!/^(plum|sapphire|ember|reef)$/.test(th||''))th='sapphire';h.className+=' fx';h.setAttribute('data-ffx-theme',th);
-document.write('<link rel="stylesheet" href="next/next.css?v=7"><script src="next/next.js?v=7" defer><\/script>');}
+document.write('<link rel="stylesheet" href="next/next.css?v=7"><script src="next/next.js?v=8" defer><\/script>');}
 if(/[?&]intake=ADV-/.test(q)||sessionStorage.getItem('ffx-intake'))document.write('<script src="next/intake.js?v=1" defer><\/script>');}catch(e){}})();
 </script>
 </head>
@@ -12020,7 +12020,9 @@ function computeIntelligence(c) {
   }
 
   if (!hasData) {
-    grid.innerHTML = '<div class="fi-empty">RAI is watching — fill Sections 4–8 and the analysis appears here.</div>';
+    grid.innerHTML = state.appType === 'advice'
+      ? '<div class="fi-empty">The money figures were left out, so there is no analysis here. Go to Our recommendation.</div>'
+      : '<div class="fi-empty">RAI is watching — fill Sections 4–8 and the analysis appears here.</div>';
     adviceBox.innerHTML = '';
     return;
   }
@@ -14210,7 +14212,11 @@ function computeConductChecks() {
   (function () {
     const fields = ['needIncome','needEducation','needSpouse','needLastExpenses','needOther'];
     const filled = fields.filter(f => cc_num(state[f]) > 0);
-    if (!filled.length) {
+    if (!filled.length && state.appType === 'advice') {
+      add('needs', 'Money figures left out', 'attention',
+        'The client chose advice on one need only, so the needs amounts and affordability were not worked out.',
+        'Tell the client that this plan was not measured against all their needs. Everything else on the form still has to be completed.');
+    } else if (!filled.length) {
       add('needs', 'Needs analysis completed', 'action',
         'No need amounts have been entered.',
         'Complete Section 6. A recommended amount that does not come from an assessed need cannot be shown to be suitable.');
@@ -14239,6 +14245,7 @@ function computeConductChecks() {
   // 3. Income and expenses — the basis of affordability.
   (function () {
     const inc = cc_monthlyHouseholdIncome(), exp = cc_num(state.monthlyExpenses);
+    if (state.appType === 'advice' && (inc <= 0 || exp <= 0)) return;   // money figures may be left out: said once, in check 1
     if (inc <= 0 || exp <= 0) {
       add('affordbasis', 'Affordability can be assessed', 'action',
         (inc <= 0 ? 'Household income missing. ' : '') + (exp <= 0 ? 'Monthly expenses missing.' : ''),
