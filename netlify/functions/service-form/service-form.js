@@ -296,7 +296,21 @@ exports.handler = async function (event) {
 
 /* A plain page to try the desk's requests with made-up answers. Served on a pull request's own preview address only. */
 const TRY = `<!doctype html><meta name=robots content=noindex><title>Try service-form</title><h1>Try service-form (made-up clients only)</h1>
-<label>Key <input id=k size=50></label><br><label>Request <textarea id=b rows=8 cols=90></textarea></label><br><button id=s>Send</button><pre id=o></pre><a id=l></a>
-<script>s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.url){l.href=j.url;l.textContent='Open the form'}}catch(e){}}</script>`;
+<label>Key <input id=k size=50></label><br><label>Request <textarea id=b rows=8 cols=90></textarea></label><br><button id=s>Send</button> <button id=a>Run every check</button><pre id=o></pre><a id=l></a><ol id=c></ol>
+<script>s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.url){l.href=j.url;l.textContent='Open the form'}}catch(e){}}
+const ask=async(b,u)=>{const t=Date.now(),r=await fetch(u||'/service-form/do',{method:'POST',headers:u?{'Content-Type':'application/json'}:{'Content-Type':'text/plain','x-desk-key':k.value},body:b});const j=await r.json();j.ms=Date.now()-t;return j};
+const say=(w,ok,j)=>{const x=document.createElement('li');x.textContent=(ok?'PASS ':'FAIL ')+w+' '+(j&&j.ms?j.ms+'ms ':'')+(ok?'':JSON.stringify(j));if(j&&j.url){const y=document.createElement('a');y.href=j.url;y.textContent=' form';x.append(y)}c.append(x)};
+a.onclick=async()=>{c.textContent='';const A=['Yes','Yes','Yes','No','Yes','Every 6 months','Yes','Not sure','No','Yes','No','Not sure','No','Yes','Not sure','Yes','1 to 2 years ago','Yes','No','Yes'];
+const ans=A.map((v,i)=>'[[a'+(i+1)+']]'+v).join(''),more='[[f2]]My beneficiary[[f5]]A claim'+ans,tail='[[pol]]1000000001[[name]]Jane "Test" Doe & Sons[[note]]Call after 4.\nIt\'s about the "blue" form \\ 100%';
+let j=await ask('[[do]]make[[test]]1[[kind]]sq[[q_nt]]Yes, add a note'+more+tail);say('together questionnaire',j.state==='ok'&&j.url,j);
+j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on "readings"\nfrom 2024 & 2025.');say('PMAR',j.state==='ok'&&j.url,j);
+const L=async t=>(await ask('[[do]]link[[test]]'+t+'[[agent]]111')).code,O=(q,w)=>ask('[[do]]open[[who]]'+w+'[[text]]Service questionnaire '+q);
+let q=await L('1');j=await O(q,'222');say('new code opens',j.state==='ok'&&j.web,j);const web=j.web;j=await O(q,'333');say('someone else is refused',j.state==='other',j);j=await O(q,'222');say('same client may come back',j.state==='ok'&&j.web===web,j);
+j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+'[[text]]'+q+tail);say('answers on WhatsApp',j.state==='ok'&&j.agent==='111',j);j=await O(q,'222');say('code is ended after use',j.state==='used',j);
+let t=await(await fetch(web)).text();say('its web page is closed too',t.includes('has ended'));
+q=await L('1');j=await O(q,'222');say('page to try by hand',!!j.web,{url:j.web});
+q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web page opens',t.includes('Twenty quick'));const d={name:'John Web',pol:'1000000002',note:''};A.forEach((v,i)=>d['a'+(i+1)]=v);d.f2='My premiums';d.f5='A payment';let r=await ask(JSON.stringify(d),j.web);say('answers on the web page',r.state==='ok'&&r.url,r);r=await ask(JSON.stringify(d),j.web);say('web page works once',r.state==='used',r);
+q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
+r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
 exports.internals = { parse, act, web, clean, flags };   // for the test script only
