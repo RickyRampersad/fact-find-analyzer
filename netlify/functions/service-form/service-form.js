@@ -193,9 +193,12 @@ function short(f) {
 /* A client answering alone comes from an agent's link, or from the branch's own WhatsApp with no agent ("busy-front", and the agent's name if they gave one). */
 const front = d => /^busy-front/.test(d.way || ''), alone = d => /^busy-(front|client)/.test(d.way || '');
 const named = d => safe((d.way || '').replace(/^busy-front:?\s*/, '')).slice(0, 60);
+/* Someone with no policy yet skips questions 1 to 12, which are about policies. */
+const newcomer = d => PAGE.NONE.test(d.pol || ''), polOf = d => newcomer(d) ? 'no policy with us yet' : 'policy ' + safe(d.pol);
 /* Openings the answers point to, beyond the concerns above them. For the agent only: they never go on the form or to the client. */
 function openings(d) {
   const f = [], y = k => d[k] === 'Yes', n = k => d[k] === 'No' || d[k] === 'Not sure';
+  if (newcomer(d)) f.push('First policy: they have none with us yet, so begin with a full fact find');
   if (d.m1 === 'Protect my family') f.push('Family protection: they named it as what matters most');
   if (d.m1 === 'Health costs') f.push('Health cover: they named it as what matters most');
   if (/^Children/.test(d.m1 || '')) f.push('Education plan: they named their children\'s future');
@@ -220,7 +223,7 @@ function brief(d) {
 /* The client's answers in a few lines, for when the picture of the form can't be shown. WhatsApp takes 1,024 characters in a question. */
 function recap(d) {
   const a = Array.from({ length: 20 }, (_, i) => (i + 1) + '. ' + safe(d['a' + (i + 1)] || 'not answered'));
-  return '*' + safe(d.name).slice(0, 80) + '*, policy ' + safe(d.pol).slice(0, 60) + '\n\n' + [0, 5, 10, 15].map(i => a.slice(i, i + 5).join('  ')).join('\n');
+  return '*' + safe(d.name).slice(0, 80) + '*, ' + polOf(d).slice(0, 60) + '\n\n' + [0, 5, 10, 15].map(i => a.slice(i, i + 5).join('  ')).join('\n');
 }
 /* The client's last words from us, on WhatsApp and on the page. His wording, 29 Dec 2026. */
 const closing = f => 'Your information will be reviewed by your ' + (f ? 'assigned ' : '') + 'agent, and the DocuSign documents will be sent to you for your signature.';
@@ -401,8 +404,8 @@ async function finish(d, blank, store, now, link) {
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
   const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '', say: closing(front(d)) };
   if (to) {
-    const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + NEXT
-      : front(d) ? '📋 *A new service questionnaire, from the branch WhatsApp*\n\n*' + out.client + '*, policy ' + safe(d.pol) + (d.phone ? ', WhatsApp ' + safe(d.phone) : '') + ', has finished it. The filled form is above.\n\n' + (named(d) ? 'They say their agent is *' + named(d) + '*.' : 'They have no agent, or are not sure who it is.') + '\n\n' + brief(d) + '\n\n*Your next step:* choose their agent and pass this on. That agent prepares the form in DocuSign.' : '';
+    const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, ' + polOf(d) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + NEXT
+      : front(d) ? '📋 *A new service questionnaire, from the branch WhatsApp*\n\n*' + out.client + '*, ' + polOf(d) + (d.phone ? ', WhatsApp ' + safe(d.phone) : '') + ', has finished it. The filled form is above.\n\n' + (named(d) ? 'They say their agent is *' + named(d) + '*.' : 'They have no agent, or are not sure who it is.') + '\n\n' + brief(d) + '\n\n*Your next step:* choose their agent and pass this on. That agent prepares the form in DocuSign.' : '';
     if (await go.send([{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words)) out.told = 'file';
     else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
@@ -428,7 +431,7 @@ async function web(method, t, body, store, now) {
   const d = { name: clean(j.name).slice(0, 120), pol: clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
   if (!d.name || !d.pol) return json({ state: 'error' });
   for (let i = 0; i < 20; i++) {                                                   // only answers the page offers
-    const q = PAGE.Q[i], v = j['a' + (i + 1)]; if (!q.o.includes(v)) return json({ state: 'error' }); d['a' + (i + 1)] = v;
+    const q = PAGE.Q[i], v = j['a' + (i + 1)]; if (i < 12 && newcomer(d)) continue; if (!q.o.includes(v)) return json({ state: 'error' }); d['a' + (i + 1)] = v;
     if (q.f && v === 'Yes') { if (!q.f.o.includes(j[q.f.k])) return json({ state: 'error' }); d[q.f.k] = j[q.f.k]; }
   }
   for (const k of ['m1', 'm2', 'm3']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
