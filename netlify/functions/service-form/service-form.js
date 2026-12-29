@@ -295,7 +295,7 @@ exports.handler = async function (event) {
 };
 
 /* A plain page to try the desk's requests with made-up answers. Served on a pull request's own preview address only. */
-const TRY = `<!doctype html><meta name=robots content=noindex><title>Try service-form</title><h1>Try service-form (made-up clients only)</h1>
+const TRY = String.raw`<!doctype html><meta name=robots content=noindex><title>Try service-form</title><h1>Try service-form (made-up clients only)</h1>
 <label>Key <input id=k size=50></label><br><label>Request <textarea id=b rows=8 cols=90></textarea></label><br><button id=s>Send</button> <button id=a>Run every check</button><pre id=o></pre><a id=l></a><ol id=c></ol>
 <script>s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.url){l.href=j.url;l.textContent='Open the form'}}catch(e){}}
 const ask=async(b,u)=>{const t=Date.now(),r=await fetch(u||'/service-form/do',{method:'POST',headers:u?{'Content-Type':'application/json'}:{'Content-Type':'text/plain','x-desk-key':k.value},body:b});const j=await r.json();j.ms=Date.now()-t;return j};
