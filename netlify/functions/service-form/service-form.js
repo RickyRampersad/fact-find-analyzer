@@ -2,10 +2,13 @@
  * service-form: the Service Desk's helper for the forms agents complete on WhatsApp (HELP 868).
  *
  * WHAT IT DOES
- *   make   fills the service questionnaire (2000-03-147) or the PMAR sample from the answers given in the chat,
- *          and sends it into the agent's own chat as a PDF, the way the fact find desk does. No person is ever shown an address.
+ *   make   fills the service questionnaire (2000-03-147), the medical request form (2025-11-278 V1.2) or the PMAR sample from
+ *          the answers given in the chat. With stage "preview" it sends a picture of the filled form, so the agent sees the form
+ *          itself before it is final. Without it, it sends it into the agent's own chat as a PDF, the way the fact find desk does. No person is ever shown an address.
  *          When WhatsApp takes no ordinary file (a client answers more than 24 hours after the agent last wrote), the desk's own
  *          workflow is told instead, and sends the same PDF inside a message WhatsApp has approved.
+ *   who    the agent's number for the form, from the branch's agent list. tests  adds one tap to the tests chosen so far.
+ *   date   reads a typed date, or says it could not.
  *   again  opens the collecting address once more when WhatsApp could not take the file.
  *   link   makes a code (SQ-XXXXXX) for one agent to forward to one client. It ends after 14 days or once it is used.
  *   open   says whether a code can still be used, before the client sees any question.
@@ -31,12 +34,14 @@ const { PDFDocument, StandardFonts, rgb } = require('./pdf-lib.min.js');
 const { getStore, setEnvironmentContext } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, as in desk-pdf
 const T = require('./templates.js');
 const PAGE = require('./page.js');
+const M = require('./medical.js');
+const picture = require('./preview.js');
 
 const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 const PICK_MS = 10 * 60000, TAKEN_MS = 60000, TAKES = 5, AFTER_MS = 15 * 60000, HOLD_MS = 24 * 3600000, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
 const DAY = 86400000, ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';       // no 0/O, 1/I/L
 const INK = rgb(0.06, 0.16, 0.42), RED = rgb(0.75, 0.05, 0.05), GREY = rgb(0.35, 0.35, 0.35);
-const FIELDS = ['do', 'test', 'kind', 'agent', 'who', 'hook', 'pick', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'text', 'pol', 'name', 'req', 'note'];
+const FIELDS = ['do', 'test', 'kind', 'stage', 'agent', 'who', 'hook', 'pick', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'have', 'n', 'ta', 'tb', 'rsn', 'adq', 'dcq', 'text', 'pol', 'name', 'req', 'note', 'aname', 'ano', 'dob', 'maiden', 'rother', 'app', 'tother', 'doctor'];
 
 const json = o => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(o) });
 const plain = (code, t) => ({ statusCode: code, headers: { ...HEAD, 'Content-Type': 'text/plain; charset=utf-8' }, body: t });
@@ -139,6 +144,9 @@ async function pmar(d, key) {
   for (const [bottom, t] of rows) if (t.length <= 25) [...t].forEach((c, k) => p.put(123 + 18.47 * k, bottom, c, 9)); else full = p.fit(121, bottom, t, 9, 455) && full;
   const n = d.pol.replace(/\s/g, '');
   if (n.length <= 10) [...n].forEach((c, k) => p.put(382.1 + 18.27 * k, 83.2, c, 9)); else full = p.fit(379, 83.2, d.pol, 9, 178) && full;
+  const no = ((d.ano || '').match(/[A-Za-z]?\d{3,6}/) || [''])[0].toUpperCase() || M.agentNumber(d.aname);
+  if (d.aname) p.fit(379, 99.5, d.aname.toUpperCase(), 9, 178);
+  [...no.slice(0, 6)].forEach((c, k) => p.put(382.1 + 18.27 * k, 115.7, c, 9)); p.put(379, 131.9, 'RICKY RAMPERSAD BRANCH', 9);
   if (d.spec !== 'None' && d.req) {
     let done = false;
     for (const [size, step, max] of [[9, 11.1, 6], [7, 8.6, 8], [6, 7.2, 10], [5, 6, 12]]) {
@@ -250,23 +258,51 @@ async function act(d, key, store, base, now) {
     if (!c.web) { await store.setJSON('w/' + web, { code }); await store.set('t/sq', unseal(T.sq, key), { metadata: {} }); }   // the page has no key, so the blank waits in the private store
     return { state, web: base + '/service-form/w/' + web };
   }
+  if (d.do === 'who') { const no = M.agentNumber(d.aname); return { state: no ? 'ok' : 'ask', no }; }
+  if (d.do === 'date') { const t = M.date(d.dob || d.app, now); return { state: t ? 'ok' : 'again' }; }
+  if (d.do === 'tests') return M.tests(d);
   if (d.do !== 'make' && d.do !== 'done') return { state: 'error' };
   if (!d.name || !d.pol) return { state: 'error' };
   let link = null;
   if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
   if (d.do === 'make' && d.kind === 'pmar') {
     const r = await pmar(d, key); if (!r.full) return { state: 'toolong' };
+    if (d.stage === 'preview') return show(store, d, r.bytes, d.spec !== 'None' && d.req ? [0, 2] : [0], now);
     const pick = await keep(store, r.bytes, 'PMAR-sample.pdf', now);
     if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
     if (await deliver(d.agent, pick, 'PMAR-sample.pdf')) return { state: 'ok', client: safe(d.name) };
     await store.delete('f/' + pick); return { state: 'error' };
   }
+  if (d.do === 'make' && d.kind === 'med') {
+    const bytes = await M.fill(d, unseal(T.med, key), now);
+    if (d.stage === 'preview') return { ...await show(store, d, bytes, [0], now), text: M.summary(d, now) };
+    const pick = await keep(store, bytes, 'Medical-Request-Form.pdf', now);
+    if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
+    if (await deliver(d.agent, pick, 'Medical-Request-Form.pdf')) return { state: 'ok', client: safe(d.name) };
+    await store.delete('f/' + pick); return { state: 'error' };
+  }
+  if (d.do === 'make' && d.stage === 'preview') {
+    const bytes = await questionnaire(d, unseal(T.sq, key), now, false);
+    return show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now);
+  }
   return finish(d, unseal(T.sq, key), store, now, link);
+}
+
+/* The filled form as a picture in the agent's chat, one picture a page. It says PREVIEW on it (the PMAR says SAMPLE), so it can't be used as the form. */
+async function show(store, d, bytes, pages, now) {
+  const doc = await PDFDocument.load(bytes), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  if (d.kind !== 'pmar') for (const pg of doc.getPages()) { const t = 'PREVIEW, not the final form', w = bold.widthOfTextAtSize(t, 11), h = pg.getHeight(); pg.drawRectangle({ x: 306 - w / 2 - 8, y: h - 17, width: w + 16, height: 16, color: rgb(1, 1, 1), opacity: 1 }); pg.drawText(t, { x: 306 - w / 2, y: h - 13, size: 11, font: bold, color: RED }); }
+  const pics = await picture(await doc.save(), pages), picks = [];
+  for (let i = 0; i < pics.length; i++) {
+    const pick = await keep(store, pics[i], 'Preview-' + (i + 1) + '.png', now); picks.push(pick);
+    if (d.agent && !await deliver(d.agent, pick, 'Preview-' + (i + 1) + '.png', '', i === pics.length - 1, 'image')) { for (const p of picks) await store.delete('f/' + p); return { state: 'error' }; }
+  }
+  return d.agent ? { state: 'ok' } : { state: 'ok', picks };
 }
 
 /* The file, as an ordinary attachment, then a few words if there are any. "sure" waits to see that WhatsApp took it. */
 const RIO = 'https://api.respond.io/v2/contact/id:', CHANNEL = 573325;
-async function deliver(agent, pick, name, text, sure) {
+async function deliver(agent, pick, name, text, sure, type = 'file') {
   const key = process.env.RESPONDIO_TOKEN; if (!key || !/^\d{3,20}$/.test(agent || '')) return false;
   const ask = async (path, body) => {
     const res = await fetch(RIO + agent + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(4000) });
@@ -274,7 +310,7 @@ async function deliver(agent, pick, name, text, sure) {
     return res.json();
   };
   try {
-    const m = await ask('/message', { channelId: CHANNEL, message: { type: 'attachment', attachment: { type: 'file', url: 'https://factfind360.com/service-form/f/' + pick + '/' + name } } });
+    const m = await ask('/message', { channelId: CHANNEL, message: { type: 'attachment', attachment: { type, url: 'https://factfind360.com/service-form/f/' + pick + '/' + name } } });
     if (!m || !m.messageId) return false;
     for (let i = 0; sure && i < 2; i++) {
       await new Promise(f => setTimeout(f, 1500));
@@ -341,11 +377,11 @@ exports.handler = async function (event) {
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
   if ((method === 'GET' || method === 'HEAD') && what === 'f') {
-    const t = (parts[at + 2] || '').replace(/\.pdf$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
+    const t = (parts[at + 2] || '').replace(/\.(pdf|png)$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
     let f = null; try { f = await collect(store, t, method, now); } catch (e) { return plain(503, ''); }
     if (!f) return plain(404, 'Not found');
     return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
-      headers: { ...HEAD, 'Content-Type': 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
+      headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
   }
   const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : event.body || '';
   const base = 'https://' + (preview ? host : 'factfind360.com');
@@ -372,6 +408,11 @@ const ans=A.map((v,i)=>'[[a'+(i+1)+']]'+v).join(''),more='[[f2]]My beneficiary[[
 let j=await ask('[[do]]make[[test]]1[[kind]]sq[[q_nt]]Yes, add a note'+more+tail);say('together questionnaire',j.state==='ok'&&j.pick,j);
 j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on "readings"\nfrom 2024 & 2025.');say('PMAR',j.state==='ok'&&j.pick,j);
 j=await ask(encodeURIComponent('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Sent as a form: "readings" & 100% = all.')+'=');say('PMAR sent as a form',j.state==='ok'&&j.pick,j);
+const G=p=>'/service-form/f/'+p+'.png',see=(w,j)=>{say(w,j.state==='ok'&&j.picks&&j.picks.length,j);for(const p of j.picks||[]){const im=new Image;im.src=G(p);im.width=420;c.append(im)}};
+const med='[[have]]6,10,11[[rsn]]New policy or rider[[adq]]Add the date[[dcq]]Not chosen yet[[pol]]1000000001[[name]]Jane Marie Test Doe[[aname]]Ricky Rampersad[[ano]]A00427[[dob]]05/03/1985[[app]]15/12/2026';
+j=await ask('[[do]]make[[kind]]med[[stage]]preview'+med);see('medical form preview',j);j=await ask('[[do]]make[[kind]]med'+med);say('medical form',j.state==='ok'&&j.pick,j);
+j=await ask('[[do]]make[[kind]]sq[[stage]]preview[[q_nt]]Yes, add a note'+more+tail);see('questionnaire preview',j);
+j=await ask('[[do]]make[[kind]]pmar[[stage]]preview[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on the last two visits.[[aname]]Ricky Rampersad');see('PMAR preview',j);
 const L=async t=>(await ask('[[do]]link[[test]]'+t+'[[agent]]111')).code,O=(q,w)=>ask('[[do]]open[[who]]'+w+'[[text]]Service questionnaire '+q);
 let q=await L('1');j=await O(q,'222');say('new code opens',j.state==='ok'&&j.web,j);const web=j.web;j=await O(q,'333');say('someone else is refused',j.state==='other',j);j=await O(q,'222');say('same client may come back',j.state==='ok'&&j.web===web,j);
 j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+'[[text]]'+q+tail);say('answers on WhatsApp',j.state==='ok'&&j.agent==='111',j);j=await O(q,'222');say('code is ended after use',j.state==='used',j);
