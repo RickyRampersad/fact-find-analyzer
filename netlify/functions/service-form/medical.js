@@ -2,7 +2,7 @@
  * medical: Guardian Life's Medical Evidence Request Form, 2025-11-278 Version 1.2, filled from the answers an agent gives in the chat.
  * Older versions are returned by Guardian, so only this blank is used. The signatures and their dates stay blank.
  */
-const { PDFDocument, StandardFonts } = require('./pdf-lib.min.js');
+const { PDFDocument, StandardFonts, rgb } = require('./pdf-lib.min.js');
 
 /* What the agent taps (WhatsApp shows 20 characters) -> the form's own box, and its name on the form. */
 const TESTS = {
@@ -61,11 +61,13 @@ function summary(d, now) {
 const maiden = d => d.maiden && !/^(none|no|n\/a|-)$/i.test(d.maiden) ? d.maiden : '';
 const up = s => String(s || '').toUpperCase();
 
-/* The button is not a normal field in Guardian's file, so its place on the page and in the form are both taken out by hand. */
+/* The button is not a normal field in Guardian's file, so its place on the page and in the form are both taken out by hand,
+   and its printed box is covered. */
 function noReset(pdf) {
   const { PDFName } = require('./pdf-lib.min.js'), T = PDFName.of('T'), isIt = o => { const t = o && o.get && o.lookup(T); return !!t && t.decodeText() === 'Button2'; };
   const lists = pdf.getPages().map(p => p.node.Annots()); lists.push(pdf.getForm().acroForm.dict.lookup(PDFName.of('Fields')));
   for (const a of lists) if (a) for (let i = a.size() - 1; i >= 0; i--) if (isIt(a.lookup(i))) a.remove(i);
+  pdf.getPage(0).drawRectangle({ x: 232, y: 13, width: 83, height: 28, color: rgb(1, 1, 1) });       // its box and words are printed on the page as well
 }
 async function fill(d, blank, now) {
   const pdf = await PDFDocument.load(blank), f = pdf.getForm(), font = await pdf.embedFont(StandardFonts.Helvetica);
