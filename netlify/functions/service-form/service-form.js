@@ -141,7 +141,7 @@ async function pmar(d, key) {
   doc.setTitle('PMAR sample'); return { bytes: await doc.save(), full };
 }
 
-/* What the agent should look at first, in one line. */
+/* What the agent should look at first, one line each. */
 function flags(d) {
   const f = [], low = t => t.toLowerCase().replace(/\bi\b/g, 'they').replace(/\bmy\b/g, 'their');
   if (d.a5 === 'Yes') f.push('Problem not sorted out' + (d.f5 ? ': ' + low(d.f5) : ''));
@@ -160,9 +160,9 @@ function flags(d) {
   if (d.a19 === 'Yes') f.push('Knows someone for a career with us');
   if (d.a20 === 'Yes') f.push('Has a question for you');
   if (/^Yes/.test(d.q_nt || '') && d.note) f.push('Left a note');
-  return f.length ? f.map(x => '• ' + x).join('  ') : 'Nothing urgent. Every answer is on the form.';
+  return f.length ? f.map(x => '• ' + x).join('\n') : 'Nothing urgent. Every answer is on the form.';
 }
-/* Safe to drop into another request's JSON. */
+/* Safe to drop into a message or another request. */
 const safe = s => String(s).replace(/["\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
 
 /* Netlify's own connectLambda reads copies that can be a minute old. A code opened, answered and ended within that minute has
@@ -227,7 +227,7 @@ async function act(d, key, store, base, now) {
 async function finish(d, blank, store, base, now, link) {
   const bytes = await questionnaire(d, blank, now, !!link);
   const url = base + await keep(store, bytes, 'Service-Questionnaire.pdf', now);
-  const out = { state: 'ok', url, client: safe(d.name), look: safe(flags(d)), agent: link ? link.c.agent : '', told: '' };
+  const out = { state: 'ok', url, client: safe(d.name), look: flags(d), agent: link ? link.c.agent : '', told: '' };
   if (link) {
     if (link.c.hook) out.told = await tell(link.c.hook, { agent: link.c.agent, client: out.client, url, kind: 'Service questionnaire', look: out.look }) ? 'yes' : 'no';
     if (out.told !== 'yes' && !link.c.test) return { state: 'error' };            // the agent would never know: let the client try again
