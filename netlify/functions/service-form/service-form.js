@@ -276,8 +276,8 @@ const YOURS = 'Your agent';
 /* The agent's photo, into the client's chat, ahead of the greeting. */
 async function greet(store, who, a, now) {
   try {
-    const go = await call(store, who, now), pick = await keep(store, Buffer.from(a.photo, 'base64'), 'Your-agent.jpg', now);
-    await go.send([{ pick, name: 'Your-agent.jpg', type: 'image' }], '');
+    const go = await call(store, who, now), pick = await keep(store, Buffer.from(a.photo, 'base64'), 'Your-agent.png', now);
+    await go.send([{ pick, name: 'Your-agent.png', type: 'image' }], '');
   } catch (e) { console.error('service-form photo', e && e.name); }
 }
 
@@ -450,11 +450,11 @@ exports.handler = async function (event) {
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
   if ((method === 'GET' || method === 'HEAD') && what === 'f') {
-    const t = (parts[at + 2] || '').replace(/\.(pdf|png|jpg)$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
+    const t = (parts[at + 2] || '').replace(/\.(pdf|png)$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
     let f = null; try { f = await collect(store, t, method, now); } catch (e) { return plain(503, ''); }
     if (!f) return plain(404, 'Not found');
     return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
-      headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : /\.jpg$/.test(f.name) ? 'image/jpeg' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
+      headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
   }
   if (method === 'POST' && what === 'errand') {
     const t = parts[at + 2] || ''; if (!/^[a-f0-9]{48}$/.test(t)) return json({ ok: false });
