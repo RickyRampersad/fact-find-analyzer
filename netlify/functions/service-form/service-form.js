@@ -267,7 +267,7 @@ async function finish(d, blank, store, now, link) {
   const hook = link ? link.c.hook : HOOK.test(d.hook || '') && /^\d{3,20}$/.test(d.agent || '') ? d.hook : '';
   if (hook) {
     out.agent = link ? link.c.agent : d.agent;
-    out.told = await tell(hook, { agent: out.agent, client: out.client, pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
+    out.told = await tell(hook, { agent: out.agent, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
   }
   if (out.told === 'yes') out.pick = '';                                          // it has gone to the workflow that sends it
   else if (link ? !link.c.test : d.hook) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
