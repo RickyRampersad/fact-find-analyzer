@@ -58,7 +58,7 @@ exports.form = (test, agent) => shell(`<main id="m">${face(agent)}<h1>Service qu
 ${Q.map((q, i) => (PARTS[i + 1] ? '<h2>' + PARTS[i + 1][0] + '</h2>' + (PARTS[i + 1][1] ? '<p class="s">' + PARTS[i + 1][1] + '</p>' : '') : '') + '<fieldset><legend>' + (i + 1) + '. ' + esc(q.t) + '</legend>' + (q.h ? '<p class="s">' + esc(q.h) + '</p>' : '') + radios('a' + (i + 1), q.o) + (q.f ? '<div class="fu" data-for="a' + (i + 1) + '" hidden><p>' + esc(q.f.t) + '</p>' + radios(q.f.k, q.f.o) + '</div>' : '') + '</fieldset>').join('')}
 <h2>Your meeting</h2>${extra('m2')}${extra('m3')}
 <label class="t">Anything you would like to add? (if you wish)<textarea name="note" rows="4" maxlength="1500"></textarea></label><p class="s" style="margin-top:6px">Please leave out ID numbers, bank details and anything medical.</p>
-<button id="b">Send my answers</button><p id="e" role="alert"></p></form></main>`, test) + `<script>
+<button id="b">Submit</button><p id="e" role="alert"></p></form></main>`, test) + `<script>
 const g=document.getElementById('g'),f=document.getElementById('f'),n=document.getElementById('n'),e=document.getElementById('e'),b=document.getElementById('b');
 const has=k=>!!f.querySelector('input[name="'+k+'"]:checked');
 function count(){let c=0;for(let i=1;i<=20;i++)if(has('a'+i))c++;n.textContent=c+' of 20';g.style.width=c*5+'%';g.style.background=c<=6?'#f28c28':c<=13?'#e6b800':'#2e9e5b'}
@@ -80,7 +80,7 @@ if(first){e.textContent=left===1?'One question is still to be answered.':left+' 
 b.disabled=true;b.textContent='Sending...';const d={};new FormData(f).forEach((v,k)=>d[k]=v);
 let r={};try{r=await(await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})).json()}catch(x){}
 if(r.state==='ok'){drop();const m=document.getElementById('m');m.className='done';m.innerHTML='<h1>Thank you.</h1><p>Your information will be reviewed by your agent, and the DocuSign documents will be sent to you for your signature.</p><p>You can close this page.</p>';n.textContent='';scrollTo(0,0)}
-else{b.disabled=false;b.textContent='Send my answers';e.textContent=r.state==='used'||r.state==='ended'?'This link has ended. Please ask your agent for a new one.':'We could not send your answers just now. Please try again in a minute.'}});
+else{b.disabled=false;b.textContent='Submit';e.textContent=r.state==='used'||r.state==='ended'?'This link has ended. Please ask your agent for a new one.':'We could not send your answers just now. Please try again in a minute.'}});
 </script></body></html>`;
 exports.Q = Q;
 exports.M = M;
