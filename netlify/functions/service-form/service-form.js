@@ -3,8 +3,9 @@
  *
  * WHAT IT DOES
  *   make   fills the service questionnaire (2000-03-147) or the PMAR sample from the answers given in the chat,
- *          and keeps it for WhatsApp to collect. The desk's "form to the agent" workflow is told "pick", which it puts in the
- *          address of the file it sends, so the form arrives in the chat as a PDF. No person is ever shown an address.
+ *          and sends it into the agent's own chat as a PDF, the way the fact find desk does. No person is ever shown an address.
+ *          When WhatsApp takes no ordinary file (a client answers more than 24 hours after the agent last wrote), the desk's own
+ *          workflow is told instead, and sends the same PDF inside a message WhatsApp has approved.
  *   again  opens the collecting address once more when WhatsApp could not take the file.
  *   link   makes a code (SQ-XXXXXX) for one agent to forward to one client. It ends after 14 days or once it is used.
  *   open   says whether a code can still be used, before the client sees any question.
@@ -18,7 +19,8 @@
  *   the send fails, the form then waits in the private store, where no address opens it: 15 minutes if it was collected, up to
  *   24 hours if it never was. Codes, with the agent's respond.io contact number, the
  *   respond.io address that wakes the agent's chat and, once opened, the opener's contact number. No client name is ever kept with a code. Everything past its time is deleted.
- *   Nothing is in this file that opens anything: requests need the desk's key, and only its hash is in templates.js.
+ *   Nothing is in this file that opens anything: requests need the desk's key, and only its hash is in templates.js. The key that
+ *   sends on respond.io is the site's own setting RESPONDIO_TOKEN, for production only. Without it nothing is sent, and the desk is told so.
  *
  * REQUEST BODY
  *   Plain text, [[field]]value[[field]]value, because respond.io puts typed words in as they are, and a quote mark or a new
@@ -254,9 +256,35 @@ async function act(d, key, store, base, now) {
   if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
   if (d.do === 'make' && d.kind === 'pmar') {
     const r = await pmar(d, key); if (!r.full) return { state: 'toolong' };
-    return { state: 'ok', pick: await keep(store, r.bytes, 'PMAR-sample.pdf', now), client: safe(d.name) };
+    const pick = await keep(store, r.bytes, 'PMAR-sample.pdf', now);
+    if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
+    if (await deliver(d.agent, pick, 'PMAR-sample.pdf')) return { state: 'ok', client: safe(d.name) };
+    await store.delete('f/' + pick); return { state: 'error' };
   }
   return finish(d, unseal(T.sq, key), store, now, link);
+}
+
+/* The file, as an ordinary attachment, then a few words if there are any. "sure" waits to see that WhatsApp took it. */
+const RIO = 'https://api.respond.io/v2/contact/id:', CHANNEL = 573325;
+async function deliver(agent, pick, name, text, sure) {
+  const key = process.env.RESPONDIO_TOKEN; if (!key || !/^\d{3,20}$/.test(agent || '')) return false;
+  const ask = async (path, body) => {
+    const res = await fetch(RIO + agent + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(4000) });
+    if (!res.ok) { console.error('service-form respond.io', res.status); return null; }
+    return res.json();
+  };
+  try {
+    const m = await ask('/message', { channelId: CHANNEL, message: { type: 'attachment', attachment: { type: 'file', url: 'https://factfind360.com/service-form/f/' + pick + '/' + name } } });
+    if (!m || !m.messageId) return false;
+    for (let i = 0; sure && i < 2; i++) {
+      await new Promise(f => setTimeout(f, 1500));
+      const st = ((await ask('/message/' + m.messageId)) || {}).status || [];
+      if (st.some(x => x.value === 'failed')) return false;
+      if (st.some(x => x.value === 'sent' || x.value === 'delivered')) break;
+    }
+    if (text) await ask('/message', { channelId: CHANNEL, message: { type: 'text', text } }).catch(() => null);
+    return true;
+  } catch (e) { console.error('service-form send', e && e.name); return false; }
 }
 
 /* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
@@ -264,13 +292,14 @@ async function finish(d, blank, store, now, link) {
   const bytes = await questionnaire(d, blank, now, !!link);
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
   const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '' };
-  const hook = link ? link.c.hook : HOOK.test(d.hook || '') && /^\d{3,20}$/.test(d.agent || '') ? d.hook : '';
-  if (hook) {
-    out.agent = link ? link.c.agent : d.agent;
-    out.told = await tell(hook, { agent: out.agent, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
+  const to = link ? link.c.agent : d.agent || '';
+  if (to) {
+    const words = link && "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n*To look at first:*\n' + out.look + '\n\nPlease check the form, then have your client sign it.';
+    if (await deliver(to, pick, 'Service-Questionnaire.pdf', words, !!link)) out.told = 'file';
+    else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
+    if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
+    else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
   }
-  if (out.told === 'yes') out.pick = '';                                          // it has gone to the workflow that sends it
-  else if (link ? !link.c.test : d.hook) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
   if (link) await store.setJSON('c/' + link.code, { ...link.c, who: d.who, used: now });
   await sweep(store, now);
   return out;
@@ -353,4 +382,4 @@ q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web pa
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { parse, act, web, clean, flags, short, collect };   // for the test script only
+exports.internals = { deliver, parse, act, web, clean, flags, short, collect };   // for the test script only
