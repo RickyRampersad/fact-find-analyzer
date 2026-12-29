@@ -11,7 +11,8 @@
  *   date   reads a typed date, or says it could not.
  *   again  opens the collecting address once more when WhatsApp could not take the file.
  *   link   makes a code (SQ-XXXXXX) for one agent to forward to one client. It ends after 14 days or once it is used.
- *   open   says whether a code can still be used, before the client sees any question.
+ *   open   says whether a code can still be used, before the client sees any question, and whose client they are. The agent's
+ *          photo, when the branch has one, goes into the client's chat first.
  *   done   the client has finished on WhatsApp: fills the form, ends the code, and tells the agent's chat.
  *   /w/    the same questions on a web page, for a client who would rather use a browser. It opens only from a code that is
  *          still good, from its own random address, and ends the same way as done.
@@ -35,13 +36,14 @@ const { getStore, setEnvironmentContext } = require('./netlify-blobs.cjs');   //
 const T = require('./templates.js');
 const PAGE = require('./page.js');
 const M = require('./medical.js');
+const A = require('./agents.js');
 const picture = require('./preview.js');
 
 const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 const PICK_MS = 10 * 60000, TAKEN_MS = 60000, TAKES = 5, AFTER_MS = 15 * 60000, HOLD_MS = 24 * 3600000, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
 const DAY = 86400000, ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';       // no 0/O, 1/I/L
 const INK = rgb(0.06, 0.16, 0.42), RED = rgb(0.75, 0.05, 0.05), GREY = rgb(0.35, 0.35, 0.35);
-const FIELDS = ['do', 'test', 'kind', 'stage', 'agent', 'who', 'hook', 'pick', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'have', 'n', 'ta', 'tb', 'rsn', 'adq', 'dcq', 'text', 'pol', 'name', 'req', 'note', 'aname', 'ano', 'dob', 'maiden', 'rother', 'app', 'tother', 'doctor'];
+const FIELDS = ['do', 'test', 'kind', 'stage', 'agent', 'who', 'hook', 'pick', 'spec', 'phone', 'm1', 'm2', 'm3', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'have', 'n', 'ta', 'tb', 'rsn', 'adq', 'dcq', 'text', 'way', 'pol', 'name', 'req', 'note', 'aname', 'ano', 'dob', 'maiden', 'rother', 'app', 'tother', 'doctor'];
 
 const json = o => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(o) });
 const plain = (code, t) => ({ statusCode: code, headers: { ...HEAD, 'Content-Type': 'text/plain; charset=utf-8' }, body: t });
@@ -112,6 +114,7 @@ async function questionnaire(d, blank, now, own) {
     else if (v === 'Not sure') p.put(502.5 - p.wide(v, 7) / 2, y + 3, v, 7);
     if (note[q] && !p.fit(LEFT[q - 1] + 2, y + 9.6, note[q], 9, 425.5 - LEFT[q - 1] - 2)) more.push(['Question ' + q, note[q]]);
   }
+  for (const [k, t] of [['m1', 'What matters most to me right now'], ['m2', 'What I would like from our meeting'], ['m3', 'The best time to reach me']]) if (d[k]) more.push([t, d[k]]);
   if (/^Yes/.test(d.q_nt || '') && d.note) { more.push(['Added by the client', d.note]); if (d.a20 === 'Yes') p.put(149, 595, 'See addendum', 8); }
   const how = own ? 'Answered by the client' : 'Answered by the client with the agent on WhatsApp';
   const foot = (pg) => {
@@ -187,6 +190,40 @@ function short(f) {
   for (; k < f.length; k++) { const n = t + (t ? '; ' : '') + f[k]; if (n.length > 480) break; t = n; }
   return !f.length ? NONE : t + (k < f.length ? '; and ' + (f.length - k) + ' more on the form.' : '.');
 }
+/* A client answering alone comes from an agent's link, or from the branch's own WhatsApp with no agent ("busy-front", and the agent's name if they gave one). */
+const front = d => /^busy-front/.test(d.way || ''), alone = d => /^busy-(front|client)/.test(d.way || '');
+const named = d => safe((d.way || '').replace(/^busy-front:?\s*/, '')).slice(0, 60);
+/* Openings the answers point to, beyond the concerns above them. For the agent only: they never go on the form or to the client. */
+function openings(d) {
+  const f = [], y = k => d[k] === 'Yes', n = k => d[k] === 'No' || d[k] === 'Not sure';
+  if (d.m1 === 'Protect my family') f.push('Family protection: they named it as what matters most');
+  if (d.m1 === 'Health costs') f.push('Health cover: they named it as what matters most');
+  if (/^Children/.test(d.m1 || '')) f.push('Education plan: they named their children\'s future');
+  if (d.m1 === 'My retirement') f.push('Retirement plan: they named it as what matters most');
+  if (n('a15')) f.push('Income protection: no plan yet if they could not work');
+  if (y('a16')) f.push('Mortgage protection: they own their home, so ask if it is covered');
+  if (n('a14')) f.push('Life and health cover: no group plan at work, or not sure');
+  if (y('a14')) f.push('Group plan at work: check what it leaves out, and what stays if they change jobs');
+  if (d.a8 === 'Yes') f.push('Policies elsewhere: offer to look at the whole picture together');
+  return f;
+}
+const NEXT = '*Your next step:* check the form, prepare it in DocuSign and send it to your client to sign.';
+/* One question to begin the meeting with, from what the client said matters most. */
+const START = [[/^Protect/, 'If your income stopped tomorrow, how long would your family be all right?'], [/^Health/, 'If you had a serious illness, what would you want taken care of first?'], [/^Children/, 'What would you like in place for your children by the time they finish school?'],
+  [/^My ret/, 'What would you like life to look like when you stop working?'], [/^Easier/, 'Which date and way of paying would make this easy for you?'], [/^A problem/, 'Tell me what happened, from the start. What would put it right for you?'], [/^Something/, 'You said something else matters most. Tell me about it.']];
+/* What the agent reads before the meeting. */
+function brief(d) {
+  const w = [['m1', 'What matters most to them'], ['m2', 'What they want from the meeting'], ['m3', 'Best time to reach them']].filter(([k]) => d[k]).map(([k, t]) => '• ' + t + ': *' + safe(d[k]) + '*').join('\n');
+  const ask = START.find(([re]) => re.test(d.m1 || ''));
+  return (w ? '*Before you meet:*\n' + w + '\n\n' : '') + '*Their concerns, to look at first:*\n' + lines(flags(d)) + (openings(d).length ? '\n\n*Opportunities to talk about:*\n' + lines(openings(d)) : '') + (ask ? '\n\n*A good question to start with:*\n_' + ask[1] + '_' : '');
+}
+/* The client's answers in a few lines, for when the picture of the form can't be shown. WhatsApp takes 1,024 characters in a question. */
+function recap(d) {
+  const a = Array.from({ length: 20 }, (_, i) => (i + 1) + '. ' + safe(d['a' + (i + 1)] || 'not answered'));
+  return '*' + safe(d.name).slice(0, 80) + '*, policy ' + safe(d.pol).slice(0, 60) + '\n\n' + [0, 5, 10, 15].map(i => a.slice(i, i + 5).join('  ')).join('\n');
+}
+/* The client's last words from us, on WhatsApp and on the page. His wording, 29 Dec 2026. */
+const closing = f => 'Your information will be reviewed by your ' + (f ? 'assigned ' : '') + 'agent, and the DocuSign documents will be sent to you for your signature.';
 /* Safe to drop into a message or another request. */
 const safe = s => String(s).replace(/["\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -235,6 +272,15 @@ async function look(store, d, now) {
   return { code, c, state };
 }
 
+const YOURS = 'Your agent';
+/* The agent's photo, into the client's chat, ahead of the greeting. */
+async function greet(store, who, a, now) {
+  try {
+    const go = await call(store, who, now), pick = await keep(store, Buffer.from(a.photo, 'base64'), 'Your-agent.jpg', now);
+    await go.send([{ pick, name: 'Your-agent.jpg', type: 'image' }], '');
+  } catch (e) { console.error('service-form photo', e && e.name); }
+}
+
 async function act(d, key, store, base, now) {
   if (d.do === 'again') {
     const f = /^[a-f0-9]{48}$/.test(d.pick || '') && await store.getWithMetadata('f/' + d.pick, { type: 'arrayBuffer' }), m = f && f.metadata;
@@ -252,12 +298,14 @@ async function act(d, key, store, base, now) {
   }
   if (d.do === 'open') {
     const { code, c, state } = await look(store, d, now);
-    if (state !== 'ok') return { state, web: '' };
+    if (state !== 'ok') return { state, web: '', agent: YOURS };
+    const mine = A.agent(c.agent), face = mine.photo ? greet(store, d.who, mine, now) : null;
     const web = c.web || token();
     await store.setJSON('c/' + code, { ...c, who: d.who, web, hook: HOOK.test(d.hook || '') ? d.hook : c.hook });
     if (/^\d{3,20}$/.test(d.who)) await store.setJSON('p/' + d.who, { code });
     if (!c.web) { await store.setJSON('w/' + web, { code }); await store.set('t/sq', unseal(T.sq, key), { metadata: {} }); }   // the page has no key, so the blank waits in the private store
-    return { state, web: base + '/service-form/w/' + web };
+    await face;                                                                   // a photo that can't be sent never holds the client up
+    return { state, web: base + '/service-form/w/' + web, agent: mine.name || YOURS };
   }
   if (d.do === 'who') { const no = M.agentNumber(d.aname); return { state: no ? 'ok' : 'ask', no }; }
   if (d.do === 'date') { const t = M.date(d.dob || d.app, now); return { state: t ? 'ok' : 'again' }; }
@@ -265,7 +313,7 @@ async function act(d, key, store, base, now) {
   if (d.do !== 'make' && d.do !== 'done') return { state: 'error' };
   if (!d.name || !d.pol) return { state: 'error' };
   let link = null;
-  if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
+  if (d.do === 'done' && !front(d)) { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
   if (d.do === 'make' && d.kind === 'pmar') {
     const go = await call(store, d.agent, now);
     try {
@@ -285,9 +333,10 @@ async function act(d, key, store, base, now) {
   if (d.do === 'make' && d.stage === 'preview') {
     const go = await call(store, d.agent, now);
     try {
-      const bytes = await questionnaire(d, unseal(T.sq, key), now, false);
-      return await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
-    } catch (e) { await go.stop(); throw e; }
+      const bytes = await questionnaire(d, unseal(T.sq, key), now, alone(d));
+      const r = await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
+      return alone(d) ? { ...r, say: r.state === 'ok' ? 'This is your form, filled in for you.' : recap(d) } : r;
+    } catch (e) { await go.stop(); if (alone(d)) return { state: 'error', say: recap(d) }; throw e; }
   }
   return finish(d, unseal(T.sq, key), store, now, link);
 }
@@ -348,11 +397,12 @@ async function errand(store, t, now, hold = HOLD_ERRAND_MS) {
 /* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
 async function finish(d, blank, store, now, link) {
   const to = link ? link.c.agent : d.agent || '', go = await call(store, to, now);
-  let bytes; try { bytes = await questionnaire(d, blank, now, !!link); } catch (e) { await go.stop(); throw e; }
+  let bytes; try { bytes = await questionnaire(d, blank, now, !!link || front(d)); } catch (e) { await go.stop(); throw e; }
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
-  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '' };
+  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '', say: closing(front(d)) };
   if (to) {
-    const words = link && "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n*To look at first:*\n' + out.look + '\n\nPlease check the form, then have your client sign it.';
+    const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + NEXT
+      : front(d) ? '📋 *A new service questionnaire, from the branch WhatsApp*\n\n*' + out.client + '*, policy ' + safe(d.pol) + (d.phone ? ', WhatsApp ' + safe(d.phone) : '') + ', has finished it. The filled form is above.\n\n' + (named(d) ? 'They say their agent is *' + named(d) + '*.' : 'They have no agent, or are not sure who it is.') + '\n\n' + brief(d) + '\n\n*Your next step:* choose their agent and pass this on. That agent prepares the form in DocuSign.' : '';
     if (await go.send([{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words)) out.told = 'file';
     else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
@@ -372,7 +422,7 @@ const ENDED = 'This link has ended. Please ask your agent for a new one.';
 async function web(method, t, body, store, now) {
   const w = /^[a-f0-9]{48}$/.test(t) ? await store.get('w/' + t, { type: 'json' }) : null, c = w ? await store.get('c/' + w.code, { type: 'json' }) : null;
   const good = c && c.web === t && !c.used && c.until > now;
-  if (method !== 'POST') return html(good ? PAGE.form(c.test) : PAGE.closed(ENDED));
+  if (method !== 'POST') return html(good ? PAGE.form(c.test, A.agent(c.agent)) : PAGE.closed(ENDED));
   if (!good) return json({ state: c && c.used ? 'used' : 'ended' });
   let j; try { j = JSON.parse(body); } catch (e) { return json({ state: 'error' }); }
   const d = { name: clean(j.name).slice(0, 120), pol: clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
@@ -381,6 +431,7 @@ async function web(method, t, body, store, now) {
     const q = PAGE.Q[i], v = j['a' + (i + 1)]; if (!q.o.includes(v)) return json({ state: 'error' }); d['a' + (i + 1)] = v;
     if (q.f && v === 'Yes') { if (!q.f.o.includes(j[q.f.k])) return json({ state: 'error' }); d[q.f.k] = j[q.f.k]; }
   }
+  for (const k of ['m1', 'm2', 'm3']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
   d.q_nt = d.note ? 'Yes, add a note' : 'Nothing to add';
   const blank = await store.get('t/sq', { type: 'arrayBuffer' });
   const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c });
@@ -399,11 +450,11 @@ exports.handler = async function (event) {
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
   if ((method === 'GET' || method === 'HEAD') && what === 'f') {
-    const t = (parts[at + 2] || '').replace(/\.(pdf|png)$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
+    const t = (parts[at + 2] || '').replace(/\.(pdf|png|jpg)$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
     let f = null; try { f = await collect(store, t, method, now); } catch (e) { return plain(503, ''); }
     if (!f) return plain(404, 'Not found');
     return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
-      headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
+      headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : /\.jpg$/.test(f.name) ? 'image/jpeg' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
   }
   if (method === 'POST' && what === 'errand') {
     const t = parts[at + 2] || ''; if (!/^[a-f0-9]{48}$/.test(t)) return json({ ok: false });
