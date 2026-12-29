@@ -21,7 +21,7 @@
  */
 const crypto = require('crypto');
 const { PDFDocument, StandardFonts, rgb } = require('./pdf-lib.min.js');
-const { getStore, connectLambda } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, as in desk-pdf
+const { getStore, setEnvironmentContext } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, as in desk-pdf
 const T = require('./templates.js');
 const PAGE = require('./page.js');
 
@@ -165,6 +165,14 @@ function flags(d) {
 /* Safe to drop into another request's JSON. */
 const safe = s => String(s).replace(/["\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
 
+/* Netlify's own connectLambda reads copies that can be a minute old. A code opened, answered and ended within that minute has
+   to be read as it is now, so this asks for the store's uncached address as well. */
+function open(event, h, name) {
+  const b = JSON.parse(Buffer.from(event.blobs, 'base64').toString('utf8'));
+  setEnvironmentContext({ deployID: h['x-nf-deploy-id'], siteID: h['x-nf-site-id'], edgeURL: b.url, uncachedEdgeURL: b.url_uncached, token: b.token, primaryRegion: b.primary_region });
+  return getStore(b.url_uncached ? { name, consistency: 'strong' } : name);
+}
+
 /* ── storage ───────────────────────────────────────────────────────────── */
 async function keep(store, bytes, name, now) {
   const t = token();
@@ -190,7 +198,7 @@ async function look(store, d, now) {
 async function act(d, key, store, base, now) {
   if (d.do === 'link') {
     if (!/^\d{3,20}$/.test(d.agent || '')) return { state: 'error' };
-    let code; do code = pick(6); while (await store.get('c/' + code, { type: 'json' }));
+    const code = pick(6);                                                         // one in 887 million, so no look-up first
     const until = now + LINK_DAYS * DAY;
     await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test });
     await sweep(store, now);
@@ -259,10 +267,10 @@ exports.handler = async function (event) {
   const parts = String(event.path || '').split('/').filter(Boolean), at = parts.lastIndexOf('service-form');
   const what = parts[at + 1] || '', method = String(event.httpMethod || 'GET').toUpperCase(), now = Date.now();
   const preview = /^deploy-preview-\d+--[a-z0-9-]+\.netlify\.app$/.test(host);
-  if (method === 'GET' && what === 'check') return plain(200, 'service-form ready');
+  if (method === 'GET' && what === 'check') return plain(200, 'service-form ready' + (preview ? '; store ' + Object.keys(JSON.parse(Buffer.from(event.blobs || 'e30=', 'base64').toString('utf8'))).join(',') : ''));
   if (method === 'GET' && what === 'try' && preview) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }, body: TRY };
   let store;
-  try { connectLambda(event); store = getStore(preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
+  try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
   if ((method === 'GET' || method === 'HEAD') && what === 'f') {
     const t = parts[at + 2] || ''; if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
