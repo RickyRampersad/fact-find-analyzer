@@ -306,19 +306,20 @@ async function greet(store, who, a, now) {
 }
 
 /* THE CLIENT'S ADDRESS AND PHONE. They are in the branch's own list, which this site never reads. The branch's Service script does: it
-   is told a random one-time name, collects the question from factfind360.com as the sender does, and answers only when the policy is
-   served by that agent and the name matches. No answer in time, or no match, leaves those lines blank. An answer is kept for the few
+   knows the desk by a proof made from its key (only the proof's hash is in the script). When a client answers on the web page there is no
+   key, so the script gets a random one-time name and collects the question from here, as the sender does. It answers only when the
+   policy is served by that agent and the name matches. No answer in time, or no match, leaves those lines blank. An answer is kept for the few
    minutes between the preview and the form, so both show the same, then deleted. */
-const BOOK = 'https://script.google.com/macros/s/AKfycbxyyMDTSrkJsA1uy5l_iXrNfvjc6XIZ2Eyb-qH03Rm1eBpVoi3WgRtt603brdlFavhz-w/exec', BOOK_MS = 3800, KNOWN_MS = 30 * 60000;
+const BOOK = 'https://script.google.com/macros/s/AKfycbxyyMDTSrkJsA1uy5l_iXrNfvjc6XIZ2Eyb-qH03Rm1eBpVoi3WgRtt603brdlFavhz-w/exec', BOOK_MS = 4700, KNOWN_MS = 30 * 60000;
 async function known(store, id, d, now) {
   const no = (d.on || {}).no, pols = String(d.pol || '').toUpperCase().match(/[A-Z]{0,4}\d[A-Z0-9-]{4,19}/g);
   if (!no || !pols) return null;
   const at = 'n/' + sha([id, d.pol, d.name].join('|')).toString('hex').slice(0, 48), had = await store.get(at, { type: 'json' });
   if (had && had.until > now) return had.k;
-  const ref = token(); let j = null;
-  await store.setJSON('e/' + ref, { until: now + ERRAND_MS, look: { no, pols: pols.slice(0, 6), name: d.name } });
-  try { j = await (await fetch(BOOK, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'svcform.look', ref }), signal: AbortSignal.timeout(BOOK_MS) })).json(); } catch (e) { console.error('service-form look-up', e && e.name); }
-  await store.delete('e/' + ref);
+  const q = { no, pols: pols.slice(0, 6), name: d.name }, ref = d.proof ? '' : token(); let j = null;
+  if (ref) await store.setJSON('e/' + ref, { until: now + ERRAND_MS, look: q });
+  try { j = await (await fetch(BOOK, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(ref ? { action: 'svcform.look', ref } : { action: 'svcform.look', proof: d.proof, look: q }), signal: AbortSignal.timeout(BOOK_MS) })).json(); } catch (e) { console.error('service-form look-up', e && e.name); }
+  if (ref) await store.delete('e/' + ref);
   if (!j || j.ok !== true || !j.found) return null;
   const k = {}; for (const f of ['a1', 'a2', 'city', 'cell', 'home', 'work']) k[f] = clean(j[f]).slice(0, 80);
   await store.setJSON(at, { until: now + KNOWN_MS, k });
@@ -328,6 +329,7 @@ async function known(store, id, d, now) {
 const agentOf = id => { const a = A.agent(id); return { name: a.name, no: M.agentNumber(a.name) }; };
 
 async function act(d, key, store, base, now) {
+  d.proof = sha('service-form look-up ' + key).toString('hex');
   if (d.do === 'again') {
     const f = /^[a-f0-9]{48}$/.test(d.pick || '') && await store.getWithMetadata('f/' + d.pick, { type: 'arrayBuffer' }), m = f && f.metadata;
     if (!f || !f.data || !m || !(m.gone > now)) return { state: 'ended' };
@@ -379,7 +381,7 @@ async function act(d, key, store, base, now) {
   if (d.do === 'make' && d.stage === 'preview') {
     const go = await call(store, d.agent, now);
     try {
-      if (!alone(d)) { d.on = agentOf(d.agent); d.known = await known(store, d.agent, d, now); }   // a client answering alone is never shown an address
+      if (!alone(d)) { d.on = agentOf(d.agent); const t0 = Date.now(); d.known = await known(store, d.agent, d, now); console.log('service-form look-up ' + (d.known ? 'found' : 'none') + ' ' + (Date.now() - t0) + ' ms'); }   // a client answering alone is never shown an address
       const bytes = await questionnaire(d, unseal(T.sq, key), now, alone(d));
       const r = await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
       return alone(d) ? { ...r, say: r.state === 'ok' ? 'This is your form, filled in for you.' : recap(d) } : r;
