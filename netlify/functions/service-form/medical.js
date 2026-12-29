@@ -61,6 +61,12 @@ function summary(d, now) {
 const maiden = d => d.maiden && !/^(none|no|n\/a|-)$/i.test(d.maiden) ? d.maiden : '';
 const up = s => String(s || '').toUpperCase();
 
+/* The button is not a normal field in Guardian's file, so its place on the page and in the form are both taken out by hand. */
+function noReset(pdf) {
+  const { PDFName } = require('./pdf-lib.min.js'), T = PDFName.of('T'), isIt = o => { const t = o && o.get && o.lookup(T); return !!t && t.decodeText() === 'Button2'; };
+  const lists = pdf.getPages().map(p => p.node.Annots()); lists.push(pdf.getForm().acroForm.dict.lookup(PDFName.of('Fields')));
+  for (const a of lists) if (a) for (let i = a.size() - 1; i >= 0; i--) if (isIt(a.lookup(i))) a.remove(i);
+}
 async function fill(d, blank, now) {
   const pdf = await PDFDocument.load(blank), f = pdf.getForm(), font = await pdf.embedFont(StandardFonts.Helvetica);
   const set = (n, s, size) => { if (!s) return; const t = f.getTextField(n), max = t.getMaxLength(); if (size) t.setFontSize(size); t.setText(max ? up(s).slice(0, max) : up(s)); t.updateAppearances(font); };
@@ -73,7 +79,7 @@ async function fill(d, blank, now) {
   const r = REASONS[d.rsn]; if (r) tick(r); if (r === 5) set('Text1', (d.rother || '').slice(0, 30), 8);
   for (const t of (d.have || '').split(',').map(Number)) if (NAMES[t]) { tick(t); if (t === 22) set('Text Field 3', (d.tother || '').slice(0, 24), 8); }
   if (d.dcq === 'Add the name') set('Text Field 2', (d.doctor || '').slice(0, 70), 9);
-  try { f.removeField(f.getButton('Button2')); } catch (e) {}          // Guardian's own "reset" button would empty the form
+  noReset(pdf);                                                        // Guardian's own "reset" button would empty the form, and would print on it
   pdf.setTitle('Medical Evidence Request Form'); return pdf.save({ updateFieldAppearances: false });
 }
 module.exports = { TESTS, REASONS, agentNumber, date, tests, split, summary, fill };

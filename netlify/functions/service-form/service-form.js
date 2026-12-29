@@ -23,7 +23,7 @@
  *   24 hours if it never was. Codes, with the agent's respond.io contact number, the
  *   respond.io address that wakes the agent's chat and, once opened, the opener's contact number. No client name is ever kept with a code. Everything past its time is deleted.
  *   Nothing is in this file that opens anything: requests need the desk's key, and only its hash is in templates.js. The key that
- *   sends on respond.io is the site's own setting RESPONDIO_TOKEN, for production only. Without it nothing is sent, and the desk is told so.
+ *   sends on respond.io is not here either: the branch's Google script keeps it and does the sending (ServiceForms.gs). If it can't, the desk is told so.
  *
  * REQUEST BODY
  *   Plain text, [[field]]value[[field]]value, because respond.io puts typed words in as they are, and a quote mark or a new
@@ -220,6 +220,7 @@ async function sweep(store, now) {
   try {
     const { blobs } = await store.list({ prefix: 'f/' });
     for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
+    for (const b of (await store.list({ prefix: 'e/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
     for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
   } catch (e) {}
@@ -270,7 +271,7 @@ async function act(d, key, store, base, now) {
     if (d.stage === 'preview') return show(store, d, r.bytes, d.spec !== 'None' && d.req ? [0, 2] : [0], now);
     const pick = await keep(store, r.bytes, 'PMAR-sample.pdf', now);
     if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
-    if (await deliver(d.agent, pick, 'PMAR-sample.pdf')) return { state: 'ok', client: safe(d.name) };
+    if (await deliver(store, d.agent, [{ pick, name: 'PMAR-sample.pdf', type: 'file' }], '', now)) return { state: 'ok', client: safe(d.name) };
     await store.delete('f/' + pick); return { state: 'error' };
   }
   if (d.do === 'make' && d.kind === 'med') {
@@ -278,7 +279,7 @@ async function act(d, key, store, base, now) {
     if (d.stage === 'preview') return { ...await show(store, d, bytes, [0], now), text: M.summary(d, now) };
     const pick = await keep(store, bytes, 'Medical-Request-Form.pdf', now);
     if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
-    if (await deliver(d.agent, pick, 'Medical-Request-Form.pdf')) return { state: 'ok', client: safe(d.name) };
+    if (await deliver(store, d.agent, [{ pick, name: 'Medical-Request-Form.pdf', type: 'file' }], '', now)) return { state: 'ok', client: safe(d.name) };
     await store.delete('f/' + pick); return { state: 'error' };
   }
   if (d.do === 'make' && d.stage === 'preview') {
@@ -293,34 +294,34 @@ async function show(store, d, bytes, pages, now) {
   const doc = await PDFDocument.load(bytes), bold = await doc.embedFont(StandardFonts.HelveticaBold);
   if (d.kind !== 'pmar') for (const pg of doc.getPages()) { const t = 'PREVIEW, not the final form', w = bold.widthOfTextAtSize(t, 11), h = pg.getHeight(); pg.drawRectangle({ x: 306 - w / 2 - 8, y: h - 17, width: w + 16, height: 16, color: rgb(1, 1, 1), opacity: 1 }); pg.drawText(t, { x: 306 - w / 2, y: h - 13, size: 11, font: bold, color: RED }); }
   const pics = await picture(await doc.save(), pages), picks = [];
-  for (let i = 0; i < pics.length; i++) {
-    const pick = await keep(store, pics[i], 'Preview-' + (i + 1) + '.png', now); picks.push(pick);
-    if (d.agent && !await deliver(d.agent, pick, 'Preview-' + (i + 1) + '.png', '', i === pics.length - 1, 'image')) { for (const p of picks) await store.delete('f/' + p); return { state: 'error' }; }
-  }
+  for (let i = 0; i < pics.length; i++) picks.push(await keep(store, pics[i], 'Preview-' + (i + 1) + '.png', now));
+  if (d.agent && !await deliver(store, d.agent, picks.map((p, i) => ({ pick: p, name: 'Preview-' + (i + 1) + '.png', type: 'image' })), '', now)) { for (const p of picks) await store.delete('f/' + p); return { state: 'error' }; }
   return d.agent ? { state: 'ok' } : { state: 'ok', picks };
 }
 
-/* The file, as an ordinary attachment, then a few words if there are any. "sure" waits to see that WhatsApp took it. */
-const RIO = 'https://api.respond.io/v2/contact/id:', CHANNEL = 573325;
-async function deliver(agent, pick, name, text, sure, type = 'file') {
-  const key = process.env.RESPONDIO_TOKEN; if (!key || !/^\d{3,20}$/.test(agent || '')) return false;
-  const ask = async (path, body) => {
-    const res = await fetch(RIO + agent + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(4000) });
-    if (!res.ok) { console.error('service-form respond.io', res.status); return null; }
-    return res.json();
-  };
+/* SENDING. This site holds no key to WhatsApp. The branch's own Google script does, the one that already sends the fact find, so
+   the files wait here under a random one-time name and the script is told that name. It trusts nothing in the call: it comes back to
+   factfind360.com for the errand, which can be collected once, within a minute, and sends the files to that chat. */
+const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6bRR9gTQ-Y-Yc1up0FNGkCKGaQdet-APT1PJsrAxxJ3dsQ/exec', ERRAND_MS = 60000, WAIT_MS = 8500;
+async function deliver(store, agent, files, text, now, wait = WAIT_MS) {
+  if (!/^\d{3,20}$/.test(agent || '') || !files.length) return false;
+  const t = token(), k = 'e/' + t;
+  await store.setJSON(k, { agent, files, text: text || '', until: now + ERRAND_MS });
+  let r = null;
   try {
-    const m = await ask('/message', { channelId: CHANNEL, message: { type: 'attachment', attachment: { type, url: 'https://factfind360.com/service-form/f/' + pick + '/' + name } } });
-    if (!m || !m.messageId) return false;
-    for (let i = 0; sure && i < 2; i++) {
-      await new Promise(f => setTimeout(f, 1500));
-      const st = ((await ask('/message/' + m.messageId)) || {}).status || [];
-      if (st.some(x => x.value === 'failed')) return false;
-      if (st.some(x => x.value === 'sent' || x.value === 'delivered')) break;
-    }
-    if (text) await ask('/message', { channelId: CHANNEL, message: { type: 'text', text } }).catch(() => null);
-    return true;
-  } catch (e) { console.error('service-form send', e && e.name); return false; }
+    const res = await fetch(SCRIPT, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'svcform=' + t, signal: AbortSignal.timeout(wait) });
+    r = await res.json();
+  } catch (e) { console.error('service-form errand', e && e.name); }
+  if (r && typeof r.ok === 'boolean') { await store.delete(k); if (!r.ok) console.error('service-form not sent', String(r.why || '').slice(0, 40)); return r.ok; }
+  const left = await store.get(k, { type: 'json' });               // no answer in time. Not collected: take it back. Collected: it is being sent now
+  if (left) { await store.delete(k); return false; }
+  return true;
+}
+/* The script collects its errand, once. */
+async function errand(store, t, now) {
+  const e = await store.get('e/' + t, { type: 'json' }); if (!e) return { ok: false };
+  await store.delete('e/' + t);
+  return e.until > now ? { ok: true, agent: e.agent, files: e.files, text: e.text } : { ok: false };
 }
 
 /* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
@@ -331,7 +332,7 @@ async function finish(d, blank, store, now, link) {
   const to = link ? link.c.agent : d.agent || '';
   if (to) {
     const words = link && "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n*To look at first:*\n' + out.look + '\n\nPlease check the form, then have your client sign it.';
-    if (await deliver(to, pick, 'Service-Questionnaire.pdf', words, !!link)) out.told = 'file';
+    if (await deliver(store, to, [{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words, now)) out.told = 'file';
     else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
     else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
@@ -383,6 +384,10 @@ exports.handler = async function (event) {
     return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
       headers: { ...HEAD, 'Content-Type': /\.png$/.test(f.name) ? 'image/png' : 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
   }
+  if (method === 'POST' && what === 'errand') {
+    const t = parts[at + 2] || ''; if (!/^[a-f0-9]{48}$/.test(t)) return json({ ok: false });
+    try { return json(await errand(store, t, now)); } catch (e) { return json({ ok: false }); }
+  }
   const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : event.body || '';
   const base = 'https://' + (preview ? host : 'factfind360.com');
   if (raw.length > 20000) return plain(413, '');
@@ -423,4 +428,4 @@ q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web pa
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { deliver, parse, act, web, clean, flags, short, collect };   // for the test script only
+exports.internals = { deliver, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
