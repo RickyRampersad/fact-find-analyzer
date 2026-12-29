@@ -434,6 +434,12 @@ async function web(method, t, body, store, now) {
   for (const k of ['m1', 'm2', 'm3']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
   d.q_nt = d.note ? 'Yes, add a note' : 'Nothing to add';
   const blank = await store.get('t/sq', { type: 'arrayBuffer' });
+  if (j.stage === 'preview') {                                                     // their own form, to check before they submit. Shown on the page, kept nowhere
+    const bytes = await questionnaire(d, Buffer.from(blank), now, true), n = (await PDFDocument.load(bytes)).getPageCount();
+    const { picks } = await show(store, d, bytes, n > 1 ? [0, 1] : [0], now), pages = [];
+    for (const k of picks) { pages.push(Buffer.from(await store.get('f/' + k, { type: 'arrayBuffer' })).toString('base64')); await store.delete('f/' + k); }
+    return json({ state: 'ok', pages });
+  }
   const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c });
   return json({ state: r.state });                                                // the page never gets the file
 }
@@ -446,7 +452,11 @@ exports.handler = async function (event) {
   const preview = /^deploy-preview-\d+--[a-z0-9-]+\.netlify\.app$/.test(host);
   if (method === 'GET' && what === 'check') return plain(200, 'service-form ready' + (preview ? '; store ' + Object.keys(JSON.parse(Buffer.from(event.blobs || 'e30=', 'base64').toString('utf8'))).join(',') : ''));
   if (method === 'GET' && what === 'try' && preview) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }, body: TRY };
-  if (method === 'GET' && what === 'look' && preview) return html(PAGE.form(false, { name: 'Jane Test Agent', photo: '' }));   // the client's page to look at, on a test build only: it opens nothing and sends nothing
+  if (what === 'look' && preview) {                                                // the client's page to try, on a test build only: made-up agent, a blank sheet for the form, nothing kept or sent
+    if (method === 'GET') return html(PAGE.form(false, { name: 'Jane Test Agent', photo: '' }));
+    const sheet = await PDFDocument.create(); sheet.addPage([612, 1008]).drawText('The filled form shows here', { x: 200, y: 500, size: 16 });
+    return json(/"stage":"preview"/.test(event.isBase64Encoded ? Buffer.from(event.body || '', 'base64') : event.body || '') ? { state: 'ok', pages: (await picture(await sheet.save(), [0])).map(b => b.toString('base64')) } : { state: 'ok' });
+  }
   let store;
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
