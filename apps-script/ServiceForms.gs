@@ -14,8 +14,8 @@
  *   No key, token, name, policy number or answer is in the call, in this file or in the log.
  *
  * WHAT IT DOES NOT TOUCH
- *   The fact find: no sheet, case, draft, lock, property or step of the Advisor Desk is read or changed, except that it borrows
- *   deskRio_ (in AdvisorDesk.gs), which holds the token. Every other call goes on to the project's own doPost, as before.
+ *   The fact find: no sheet, case, draft, lock, property or step of the Advisor Desk is read or changed.
+ *   Only the token is shared, read from Script properties when it is needed. Every other call goes on to the project's own doPost, as before.
  *
  * TO SWITCH OFF  set the first line of SVC to ON: false and publish, or go back to the version before.
  * Every name here starts with svc.
@@ -56,7 +56,7 @@ function svcTry_(ref) {
   for (var i = 0; i < files.length; i++) {
     if (!/^[a-f0-9]{48}$/.test(files[i].pick) || !/^[A-Za-z0-9-]{1,60}\.(pdf|png)$/.test(files[i].name)) return 'bad_errand';
   }
-  var who = deskRio_('get', '/contact/id:' + chat);
+  var who = svcRio_('get', '/contact/id:' + chat);
   if (!who || (who.tags || []).map(function (t) { return t && t.name || t; }).indexOf(SVC.TAG) < 0) return 'not_on_the_desk';
   var last = null;
   for (var k = 0; k < files.length; k++) {
@@ -64,20 +64,31 @@ function svcTry_(ref) {
     if (!last) return 'not_taken';
   }
   Utilities.sleep(1200);                                       // WhatsApp says quickly when it will not take a file
-  var seen = deskRio_('get', '/contact/id:' + chat + '/message/' + last), st = (seen && seen.status) || [];
+  var seen = svcRio_('get', '/contact/id:' + chat + '/message/' + last), st = (seen && seen.status) || [];
   if (st.some(function (x) { return x && x.value === 'failed'; })) return 'failed';
   if (job.text) svcPost_(chat, { type: 'text', text: String(job.text).slice(0, 4000) });
   return '';
 }
 function svcPost_(chat, message) {
-  var r = deskRio_('post', '/contact/id:' + chat + '/message', { channelId: SVC.CHANNEL, message: message });
+  var r = svcRio_('post', '/contact/id:' + chat + '/message', { channelId: SVC.CHANNEL, message: message });
   return r && r.messageId || null;
+}
+
+function svcToken_() { var p = PropertiesService.getScriptProperties(); return String(p.getProperty('RESPONDIO_TOKEN') || p.getProperty('HELP868_RIO_TOKEN') || '').trim(); }
+/* The one place the token is used, and only ever towards respond.io itself. */
+function svcRio_(method, path, body) {
+  var key = svcToken_(); if (!key) throw new Error('No respond.io token.');
+  var opt = { method: method, muteHttpExceptions: true, followRedirects: false, headers: { Authorization: 'Bearer ' + key } };
+  if (body) { opt.contentType = 'application/json'; opt.payload = JSON.stringify(body); }
+  var res = UrlFetchApp.fetch('https://api.respond.io/v2' + path, opt), code = res.getResponseCode();
+  if (code !== 200 && code !== 201) { Logger.log('svc respond.io %s: %s', method, code); return null; }
+  try { return JSON.parse(res.getContentText() || '{}'); } catch (e) { return null; }
 }
 
 /** Safe to run by anyone helping: says what is ready. Shows no key and no name, and sends nothing. */
 function svcCheck() {
   var out = ['Service Desk forms: ' + (SVC.ON ? 'on' : 'OFF'),
-    'respond.io token: ' + (deskRioToken_() ? 'set' : 'MISSING'),
+    'respond.io token: ' + (svcToken_() ? 'set' : 'MISSING'),
     'This file is asked first: ' + (String(doPost).indexOf('svcSend_') > -1),
     'The fact find still answers: ' + (String(SVC_PREV_DOPOST_).indexOf('deskWebhook_') > -1)];
   try { var r = UrlFetchApp.fetch('https://factfind360.com/service-form/check', { muteHttpExceptions: true });
