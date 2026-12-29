@@ -19,7 +19,7 @@ function png({ data, width: w, height: h }) {
     for (let x = 0; x < line; x += 3, i += 4) for (let k = 0; k < 3; k++) { const v = data[i + k]; raw[o++] = v - up[x + k]; up[x + k] = v; }
   }
   const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 7 })), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 4 })), chunk('IEND', Buffer.alloc(0))]);
 }
 /* One picture per page asked for. */
 module.exports = async function picture(pdf, pages) {

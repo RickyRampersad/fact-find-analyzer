@@ -50,8 +50,8 @@ const pick = n => Array.from({ length: n }, () => ABC[crypto.randomInt(ABC.lengt
 const token = () => crypto.randomBytes(36).toString('hex').slice(0, 48);
 const day = (ms, opts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Port_of_Spain', ...opts }).format(new Date(ms));
 
-/* An answer that was never given arrives empty or as its own {{placeholder}}: both mean "not asked". */
-const clean = v => /\{\{\s*\$/.test(v || '') ? '' : String(v || '')
+/* An answer that was never given arrives empty, as its own {{placeholder}}, or as the word undefined: all mean "not asked". */
+const clean = v => /\{\{\s*\$|^\s*(undefined|null)\s*$/i.test(v || '') ? '' : String(v || '')
   .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-')
   .replace(/[^\x20-\x7E\u00A1-\u00FF]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -267,72 +267,93 @@ async function act(d, key, store, base, now) {
   let link = null;
   if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
   if (d.do === 'make' && d.kind === 'pmar') {
-    const r = await pmar(d, key); if (!r.full) return { state: 'toolong' };
-    if (d.stage === 'preview') return show(store, d, r.bytes, d.spec !== 'None' && d.req ? [0, 2] : [0], now);
-    const pick = await keep(store, r.bytes, 'PMAR-sample.pdf', now);
-    if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
-    if (await deliver(store, d.agent, [{ pick, name: 'PMAR-sample.pdf', type: 'file' }], '', now)) return { state: 'ok', client: safe(d.name) };
-    await store.delete('f/' + pick); return { state: 'error' };
+    const go = await call(store, d.agent, now);
+    try {
+      const r = await pmar(d, key); if (!r.full) { await go.stop(); return { state: 'toolong' }; }
+      if (d.stage === 'preview') return await show(store, d, r.bytes, d.spec !== 'None' && d.req ? [0, 2] : [0], now, go);
+      return await last(store, d, r.bytes, 'PMAR-sample.pdf', now, go);
+    } catch (e) { await go.stop(); throw e; }
   }
   if (d.do === 'make' && d.kind === 'med') {
-    const bytes = await M.fill(d, unseal(T.med, key), now);
-    if (d.stage === 'preview') return { ...await show(store, d, bytes, [0], now), text: M.summary(d, now) };
-    const pick = await keep(store, bytes, 'Medical-Request-Form.pdf', now);
-    if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
-    if (await deliver(store, d.agent, [{ pick, name: 'Medical-Request-Form.pdf', type: 'file' }], '', now)) return { state: 'ok', client: safe(d.name) };
-    await store.delete('f/' + pick); return { state: 'error' };
+    const go = await call(store, d.agent, now);
+    try {
+      const bytes = await M.fill(d, unseal(T.med, key), now);
+      if (d.stage === 'preview') return { ...await show(store, d, bytes, [0], now, go), text: M.summary(d, now) };
+      return await last(store, d, bytes, 'Medical-Request-Form.pdf', now, go);
+    } catch (e) { await go.stop(); throw e; }
   }
   if (d.do === 'make' && d.stage === 'preview') {
-    const bytes = await questionnaire(d, unseal(T.sq, key), now, false);
-    return show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now);
+    const go = await call(store, d.agent, now);
+    try {
+      const bytes = await questionnaire(d, unseal(T.sq, key), now, false);
+      return await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
+    } catch (e) { await go.stop(); throw e; }
   }
   return finish(d, unseal(T.sq, key), store, now, link);
 }
 
 /* The filled form as a picture in the agent's chat, one picture a page. It says PREVIEW on it (the PMAR says SAMPLE), so it can't be used as the form. */
-async function show(store, d, bytes, pages, now) {
+async function show(store, d, bytes, pages, now, go) {
   const doc = await PDFDocument.load(bytes), bold = await doc.embedFont(StandardFonts.HelveticaBold);
   if (d.kind !== 'pmar') for (const pg of doc.getPages()) { const t = 'PREVIEW, not the final form', w = bold.widthOfTextAtSize(t, 11), h = pg.getHeight(); pg.drawRectangle({ x: 306 - w / 2 - 8, y: h - 17, width: w + 16, height: 16, color: rgb(1, 1, 1), opacity: 1 }); pg.drawText(t, { x: 306 - w / 2, y: h - 13, size: 11, font: bold, color: RED }); }
   const pics = await picture(await doc.save(), pages), picks = [];
   for (let i = 0; i < pics.length; i++) picks.push(await keep(store, pics[i], 'Preview-' + (i + 1) + '.png', now));
-  if (d.agent && !await deliver(store, d.agent, picks.map((p, i) => ({ pick: p, name: 'Preview-' + (i + 1) + '.png', type: 'image' })), '', now)) { for (const p of picks) await store.delete('f/' + p); return { state: 'error' }; }
+  if (d.agent && !await go.send(picks.map((p, i) => ({ pick: p, name: 'Preview-' + (i + 1) + '.png', type: 'image' })), '')) { for (const p of picks) await store.delete('f/' + p); return { state: 'error' }; }
   return d.agent ? { state: 'ok' } : { state: 'ok', picks };
+}
+
+/* The finished form, sent to the agent's chat. */
+async function last(store, d, bytes, name, now, go) {
+  const pick = await keep(store, bytes, name, now);
+  if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
+  if (await go.send([{ pick, name, type: 'file' }], '')) return { state: 'ok', client: safe(d.name) };
+  await store.delete('f/' + pick); return { state: 'error' };
 }
 
 /* SENDING. This site holds no key to WhatsApp. The branch's own Google script does, the one that already sends the fact find, so
    the files wait here under a random one-time name and the script is told that name. It trusts nothing in the call: it comes back to
-   factfind360.com for the errand, which can be collected once, within a minute, and sends the files to that chat. */
-const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6bRR9gTQ-Y-Yc1up0FNGkCKGaQdet-APT1PJsrAxxJ3dsQ/exec', ERRAND_MS = 60000, WAIT_MS = 8500;
-async function deliver(store, agent, files, text, now, wait = WAIT_MS) {
-  if (!/^\d{3,20}$/.test(agent || '') || !files.length) return false;
-  const t = token(), k = 'e/' + t;
-  await store.setJSON(k, { agent, files, text: text || '', until: now + ERRAND_MS });
-  let r = null;
-  try {
-    const res = await fetch(SCRIPT, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'svcform=' + t, signal: AbortSignal.timeout(wait) });
-    r = await res.json();
-  } catch (e) { console.error('service-form errand', e && e.name); }
-  if (r && typeof r.ok === 'boolean') { await store.delete(k); if (!r.ok) console.error('service-form not sent', String(r.why || '').slice(0, 40)); return r.ok; }
-  const left = await store.get(k, { type: 'json' });               // no answer in time. Not collected: take it back. Collected: it is being sent now
-  if (left) { await store.delete(k); return false; }
-  return true;
+   factfind360.com for the errand, which can be collected once, within a minute, and sends the files to that chat.
+   The desk waits about ten seconds for an answer, so the script is called first and the form is filled while it wakes up: its errand
+   says "not yet" until the files are there. Everything ends within DESK_MS of the desk's call. */
+const SCRIPT = 'https://script.google.com/macros/s/AKfycbx776ORwmwhm2u4vx2YGQPC6bRR9gTQ-Y-Yc1up0FNGkCKGaQdet-APT1PJsrAxxJ3dsQ/exec', ERRAND_MS = 60000, DESK_MS = 8300, HEAD_START_MS = 250, LOOK_MS = 200, HOLD_ERRAND_MS = 8000;
+const wait = ms => new Promise(ok => setTimeout(ok, ms));
+async function call(store, agent, now, limit = DESK_MS) {
+  if (!/^\d{3,20}$/.test(agent || '')) return { send: async () => false, stop: async () => {} };
+  const k = 'e/' + token();
+  await store.setJSON(k, { wait: true, until: now + ERRAND_MS });
+  const answer = fetch(SCRIPT, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'svcform=' + k.slice(2), signal: AbortSignal.timeout(Math.max(1000, now + limit - Date.now())) })
+    .then(r => r.json()).catch(e => { console.error('service-form errand', e && e.name); return null; });
+  await Promise.race([answer, wait(HEAD_START_MS)]);               // filling the form keeps the machine busy, so let the call leave first
+  return {
+    stop: () => store.delete(k),
+    async send(files, text) {
+      if (!files.length) { await store.delete(k); return false; }
+      await store.setJSON(k, { agent, files, text: text || '', until: now + ERRAND_MS });
+      const r = await answer;
+      if (r && typeof r.ok === 'boolean') { await store.delete(k); if (!r.ok) console.error('service-form not sent', String(r.why || '').slice(0, 40)); return r.ok; }
+      const left = await store.get(k, { type: 'json' });           // no answer in time. Not collected: take it back. Collected: it is being sent now
+      if (left) { await store.delete(k); return false; }
+      return true;
+    } };
 }
-/* The script collects its errand, once. */
-async function errand(store, t, now) {
-  const e = await store.get('e/' + t, { type: 'json' }); if (!e) return { ok: false };
+/* The script collects its errand, once. It may ask before the form is filled, and then it waits here for it. */
+async function errand(store, t, now, hold = HOLD_ERRAND_MS) {
+  const end = Date.now() + hold; let e;
+  while ((e = await store.get('e/' + t, { type: 'json' })) && e.wait) { if (Date.now() > end) { e = null; break; } await wait(LOOK_MS); }
+  if (!e) { return { ok: false }; }
   await store.delete('e/' + t);
   return e.until > now ? { ok: true, agent: e.agent, files: e.files, text: e.text } : { ok: false };
 }
 
 /* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
 async function finish(d, blank, store, now, link) {
-  const bytes = await questionnaire(d, blank, now, !!link);
+  const to = link ? link.c.agent : d.agent || '', go = await call(store, to, now);
+  let bytes; try { bytes = await questionnaire(d, blank, now, !!link); } catch (e) { await go.stop(); throw e; }
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
   const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '' };
-  const to = link ? link.c.agent : d.agent || '';
   if (to) {
     const words = link && "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n*To look at first:*\n' + out.look + '\n\nPlease check the form, then have your client sign it.';
-    if (await deliver(store, to, [{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words, now)) out.told = 'file';
+    if (await go.send([{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words)) out.told = 'file';
     else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
     else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
@@ -428,4 +449,4 @@ q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web pa
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { deliver, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
+exports.internals = { call, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
