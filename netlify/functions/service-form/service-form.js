@@ -1,0 +1,385 @@
+/**
+ * service-form: the Service Desk's helper for the forms agents complete on WhatsApp (HELP 868).
+ *
+ * WHAT IT DOES
+ *   make   fills the service questionnaire (2000-03-147) or the PMAR sample from the answers given in the chat,
+ *          and sends it into the agent's own chat as a PDF, the way the fact find desk does. No person is ever shown an address.
+ *          When WhatsApp takes no ordinary file (a client answers more than 24 hours after the agent last wrote), the desk's own
+ *          workflow is told instead, and sends the same PDF inside a message WhatsApp has approved.
+ *   again  opens the collecting address once more when WhatsApp could not take the file.
+ *   link   makes a code (SQ-XXXXXX) for one agent to forward to one client. It ends after 14 days or once it is used.
+ *   open   says whether a code can still be used, before the client sees any question.
+ *   done   the client has finished on WhatsApp: fills the form, ends the code, and tells the agent's chat.
+ *   /w/    the same questions on a web page, for a client who would rather use a browser. It opens only from a code that is
+ *          still good, from its own random address, and ends the same way as done.
+ *
+ * WHAT IT HOLDS
+ *   Filled forms, under a random 48-character name. The collecting address works for 10 minutes and closes a minute after the
+ *   first collection, because respond.io and WhatsApp may each take the file once (as desk-pdf found for the fact find). In case
+ *   the send fails, the form then waits in the private store, where no address opens it: 15 minutes if it was collected, up to
+ *   24 hours if it never was. Codes, with the agent's respond.io contact number, the
+ *   respond.io address that wakes the agent's chat and, once opened, the opener's contact number. No client name is ever kept with a code. Everything past its time is deleted.
+ *   Nothing is in this file that opens anything: requests need the desk's key, and only its hash is in templates.js. The key that
+ *   sends on respond.io is the site's own setting RESPONDIO_TOKEN, for production only. Without it nothing is sent, and the desk is told so.
+ *
+ * REQUEST BODY
+ *   Plain text, [[field]]value[[field]]value, because respond.io puts typed words in as they are, and a quote mark or a new
+ *   line would break JSON. Answers are always 200 with JSON, so a workflow can branch on "state" instead of stopping.
+ */
+const crypto = require('crypto');
+const { PDFDocument, StandardFonts, rgb } = require('./pdf-lib.min.js');
+const { getStore, setEnvironmentContext } = require('./netlify-blobs.cjs');   // @netlify/blobs 8.2.0, as in desk-pdf
+const T = require('./templates.js');
+const PAGE = require('./page.js');
+
+const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
+const PICK_MS = 10 * 60000, TAKEN_MS = 60000, TAKES = 5, AFTER_MS = 15 * 60000, HOLD_MS = 24 * 3600000, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
+const DAY = 86400000, ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';       // no 0/O, 1/I/L
+const INK = rgb(0.06, 0.16, 0.42), RED = rgb(0.75, 0.05, 0.05), GREY = rgb(0.35, 0.35, 0.35);
+const FIELDS = ['do', 'test', 'kind', 'agent', 'who', 'hook', 'pick', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'text', 'pol', 'name', 'req', 'note'];
+
+const json = o => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(o) });
+const plain = (code, t) => ({ statusCode: code, headers: { ...HEAD, 'Content-Type': 'text/plain; charset=utf-8' }, body: t });
+const sha = s => crypto.createHash('sha256').update(s).digest();
+const pick = n => Array.from({ length: n }, () => ABC[crypto.randomInt(ABC.length)]).join('');
+const token = () => crypto.randomBytes(36).toString('hex').slice(0, 48);
+const day = (ms, opts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Port_of_Spain', ...opts }).format(new Date(ms));
+
+/* An answer that was never given arrives empty or as its own {{placeholder}}: both mean "not asked". */
+const clean = v => /\{\{\s*\$/.test(v || '') ? '' : String(v || '')
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-')
+  .replace(/[^\x20-\x7E\u00A1-\u00FF]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/* Only known fields count, each once, in the order the desk sends them, so typed words can't pass for another field. */
+function parse(body) {
+  let s = String(body || '');
+  if (!s.includes('[[do]]') && /%5B%5Bdo%5D%5D/i.test(s)) { try { s = decodeURIComponent(s.replace(/\+/g, ' ')).replace(/=$/, ''); } catch (e) { return {}; } }   // the desk may send it as a form
+  const out = {}; let at = -1, last = null, from = 0; const re = /\[\[([a-z0-9_]{1,12})\]\]/g; let m;
+  while ((m = re.exec(s))) {
+    const i = FIELDS.indexOf(m[1]); if (i <= at) continue;
+    if (last) out[last] = s.slice(from, m.index);
+    last = m[1]; at = i; from = re.lastIndex;
+  }
+  if (last) out[last] = s.slice(from);
+  for (const k of Object.keys(out)) out[k] = clean(out[k]).slice(0, k === 'note' || k === 'req' ? 4096 : 400);
+  return out;
+}
+
+function unseal(b64, key) {
+  const b = Buffer.from(b64, 'base64'), d = crypto.createDecipheriv('aes-256-gcm', sha('service-form blanks ' + key), b.subarray(0, 12));
+  d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]);
+}
+
+/* ── drawing ───────────────────────────────────────────────────────────── */
+function pen(page, font) {
+  const H = page.getHeight();
+  const put = (x, bottom, t, size, o = {}) => page.drawText(t, { x, y: H - bottom + size * 0.27, size, font: o.font || font, color: o.color || INK });
+  const wide = (t, size) => font.widthOfTextAtSize(t, size);
+  return { put, wide,
+    fit(x, bottom, t, size, width, least = 5) { while (wide(t, size) > width && size > least) size -= 0.25; if (wide(t, size) > width) return false; put(x, bottom, t, size); return true; },
+    tick(x, y) { const l = (a, b) => page.drawLine({ start: { x: x + a[0], y: H - y - a[1] }, end: { x: x + b[0], y: H - y - b[1] }, thickness: 1.7, color: INK }); l([-5, 0], [-1.5, 4]); l([-1.5, 4], [6, -4.5]); } };
+}
+function wrap(font, t, size, width) {
+  const out = []; let cur = '';
+  for (let w of t.split(' ')) {
+    while (font.widthOfTextAtSize(w, size) > width) { let n = w.length; while (font.widthOfTextAtSize(w.slice(0, n), size) > width) n--; if (cur) { out.push(cur); cur = ''; } out.push(w.slice(0, n)); w = w.slice(n); }
+    const x = cur ? cur + ' ' + w : w;
+    if (font.widthOfTextAtSize(x, size) > width) { out.push(cur); cur = w; } else cur = x;
+  }
+  if (cur) out.push(cur); return out;
+}
+
+const ROW = [156, 178.2, 200.3, 222.4, 244.5, 266.7, 291, 313.2, 335.3, 357.4, 379.5, 401.7, 423.8, 445.9, 470.3, 492.4, 514.5, 538.9, 561, 585.4];   // middle of each pair of boxes
+const LEFT = [298.7, 251.3, 230.4, 401.5, 360.2, 392.6, 318.8, 175.2, 174.9, 143.4, 204.6, 291, 303.8, 295.6, 419.1, 168.4, 313.3, 292.7, 392.5, 146.6];  // where each dotted line starts
+const SHORT = { 'Every 3 months': '3 mths', 'Every 6 months': '6 mths', 'Every 12 months': '12 mths', 'A change I asked for': 'A change' };
+
+async function questionnaire(d, blank, now, own) {
+  const doc = await PDFDocument.load(blank), page = doc.getPage(0);
+  const mono = await doc.embedFont(StandardFonts.CourierBold), sans = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const p = pen(page, mono), more = [];
+  if (!p.fit(116, 88.2, d.name.toUpperCase(), 10, 208)) { p.put(116, 88.2, 'See addendum', 9); more.push(['Life assured', d.name]); }
+  if (!p.fit(405, 88.2, d.pol, 10, 165)) { p.put(405, 88.2, 'See addendum', 9); more.push(['Policy numbers', d.pol]); }
+  p.put(440, 109, day(now, { day: 'numeric' }), 9); p.fit(507, 109, day(now, { month: 'long' }), 8, 40); p.put(549, 109, day(now, { year: 'numeric' }), 8);
+  const note = { 2: d.a2 === 'Yes' ? d.f2 : '', 5: d.a5 === 'Yes' ? SHORT[d.f5] || d.f5 : '', 6: SHORT[d.a6] || d.a6, 17: d.a17 };
+  for (let q = 1; q <= 20; q++) {
+    const v = d['a' + q] || '', y = ROW[q - 1];
+    if (v === 'Yes') p.tick(465.8, y); else if (v === 'No') p.tick(539.3, y);
+    else if (v === 'Not sure') p.put(502.5 - p.wide(v, 7) / 2, y + 3, v, 7);
+    if (note[q] && !p.fit(LEFT[q - 1] + 2, y + 9.6, note[q], 9, 425.5 - LEFT[q - 1] - 2)) more.push(['Question ' + q, note[q]]);
+  }
+  if (/^Yes/.test(d.q_nt || '') && d.note) { more.push(['Added by the client', d.note]); if (d.a20 === 'Yes') p.put(149, 595, 'See addendum', 8); }
+  const how = own ? 'Answered by the client' : 'Answered by the client with the agent on WhatsApp';
+  const foot = (pg) => {
+    const t = how + ', ' + day(now, { day: 'numeric', month: 'long', year: 'numeric' }) + '. Not signed.';
+    pg.drawText(t, { x: 572.4 - sans.widthOfTextAtSize(t, 7), y: 29, size: 7, font: sans, color: GREY });
+    if (d.test) for (const y of [996, 12]) pg.drawText('TEST, not for a real client', { x: 250, y, size: 9, font: bold, color: RED });
+  };
+  foot(page);
+  if (more.length) {
+    const pg = doc.addPage([612, 1008]); let y = 950;
+    pg.drawText('ADDENDUM TO SERVICE QUESTIONNAIRE, FORM 2000-03-147', { x: 40, y, size: 12, font: bold }); y -= 16;
+    for (const t of wrap(sans, 'Life assured: ' + d.name + '.  Policy: ' + d.pol, 9, 530)) { pg.drawText(t, { x: 40, y, size: 9, font: sans }); y -= 12; }
+    pg.drawLine({ start: { x: 40, y }, end: { x: 572, y }, thickness: 0.8 }); y -= 20;
+    for (const [h, t] of more) {
+      pg.drawText(h, { x: 40, y, size: 10, font: bold }); y -= 15;
+      for (const l of wrap(mono, t, 9.5, 530)) { pg.drawText(l, { x: 40, y, size: 9.5, font: mono, color: INK }); y -= 13; }
+      y -= 10;
+    }
+    foot(pg);
+  }
+  doc.setTitle('Service Questionnaire'); return doc.save();
+}
+
+/* The PMAR sample keeps its SAMPLE marks. Only the name, policy number and special request go on: the doctor completes the rest. */
+async function pmar(d, key) {
+  const doc = await PDFDocument.load(unseal(T.pmar, key)), mono = await doc.embedFont(StandardFonts.CourierBold);
+  const p = pen(doc.getPage(0), mono), q = pen(doc.getPage(2), mono);
+  const w = d.name.toUpperCase().split(' '), rows = [[230, w[0]], [247.2, w.slice(1, -1).join(' ')], [264.1, w.length > 1 ? w[w.length - 1] : '']];
+  let full = true;
+  for (const [bottom, t] of rows) if (t.length <= 25) [...t].forEach((c, k) => p.put(123 + 18.47 * k, bottom, c, 9)); else full = p.fit(121, bottom, t, 9, 455) && full;
+  const n = d.pol.replace(/\s/g, '');
+  if (n.length <= 10) [...n].forEach((c, k) => p.put(382.1 + 18.27 * k, 83.2, c, 9)); else full = p.fit(379, 83.2, d.pol, 9, 178) && full;
+  if (d.spec !== 'None' && d.req) {
+    let done = false;
+    for (const [size, step, max] of [[9, 11.1, 6], [7, 8.6, 8], [6, 7.2, 10], [5, 6, 12]]) {
+      const L = wrap(mono, d.req, size, 308); if (L.length > max) continue;
+      L.forEach((t, k) => q.put(55.6, 282 + step * k, t, size)); done = true; break;
+    }
+    full = full && done;
+  }
+  doc.setTitle('PMAR sample'); return { bytes: await doc.save(), full };
+}
+
+/* What the agent should look at first, one line each. */
+function flags(d) {
+  const f = [], low = t => t.toLowerCase().replace(/\bi\b/g, 'they').replace(/\bmy\b/g, 'their');
+  if (d.a5 === 'Yes') f.push('Problem not sorted out' + (d.f5 ? ': ' + low(d.f5) : ''));
+  if (d.a1 === 'No') f.push('Not satisfied with the service');
+  if (d.a2 === 'Yes') f.push('Would like explained' + (d.f2 ? ': ' + low(d.f2) : ''));
+  if (d.a3 === 'No') f.push('Not happy with explanations so far');
+  if (d.a4 === 'No') f.push('Not happy with the policies or how they pay');
+  if (d.a9 === 'No') f.push('Name or address to correct');
+  if (d.a10 === 'No') f.push('Date of birth to correct');
+  if (d.a11 && d.a11 !== 'Yes') f.push(d.a11 === 'No' ? 'Beneficiary to update' : 'Beneficiary to check');
+  if (d.a12 && d.a12 !== 'Yes') f.push('Beneficiary may not know where the policies are');
+  if (d.a13 && d.a13 !== 'Yes') f.push('No current Will, or not sure');
+  if (d.a15 && d.a15 !== 'Yes') f.push('Income not planned for if they could not work');
+  if (d.a17 === 'Longer, or never') f.push('Financial plan needs a review');
+  if (d.a18 === 'Yes') f.push('Has someone we could help');
+  if (d.a19 === 'Yes') f.push('Knows someone for a career with us');
+  if (d.a20 === 'Yes') f.push('Has a question for you');
+  if (/^Yes/.test(d.q_nt || '') && d.note) f.push('Left a note');
+  return f;
+}
+const NONE = 'Nothing urgent. Every answer is on the form.';
+const lines = f => f.length ? f.map(x => '• ' + x).join('\n') : NONE;
+/* The same on one line, for WhatsApp's approved message, which takes no line breaks and 1,024 characters in all. */
+function short(f) {
+  let t = '', k = 0;
+  for (; k < f.length; k++) { const n = t + (t ? '; ' : '') + f[k]; if (n.length > 480) break; t = n; }
+  return !f.length ? NONE : t + (k < f.length ? '; and ' + (f.length - k) + ' more on the form.' : '.');
+}
+/* Safe to drop into a message or another request. */
+const safe = s => String(s).replace(/["\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/* Netlify's own connectLambda reads copies that can be a minute old. A code opened, answered and ended within that minute has
+   to be read as it is now, so this asks for the store's uncached address as well. */
+function open(event, h, name) {
+  const b = JSON.parse(Buffer.from(event.blobs, 'base64').toString('utf8'));
+  setEnvironmentContext({ deployID: h['x-nf-deploy-id'], siteID: h['x-nf-site-id'], edgeURL: b.url, uncachedEdgeURL: b.url_uncached, token: b.token, primaryRegion: b.primary_region });
+  return getStore(b.url_uncached ? { name, consistency: 'strong' } : name);
+}
+
+/* ── storage ───────────────────────────────────────────────────────────── */
+async function keep(store, bytes, name, now) {
+  const t = token();
+  await store.set('f/' + t, Buffer.from(bytes), { metadata: { name, until: now + PICK_MS, gone: now + HOLD_MS, left: TAKES } });
+  return t;
+}
+/* One collection. The first one brings the closing time down to a minute from then. */
+async function collect(store, t, method, now) {
+  const got = await store.getWithMetadata('f/' + t, { type: 'arrayBuffer' }), m = got && got.metadata;
+  if (!got || !got.data || !m) return null;
+  if (!(m.until > now) || m.left < 1) { if (!(m.gone > now)) await store.delete('f/' + t); return null; }
+  const buf = Buffer.from(got.data);
+  if (method === 'GET') {
+    const until = Math.min(m.until, m.taken ? m.until : now + TAKEN_MS);
+    await store.set('f/' + t, buf, { metadata: { ...m, taken: true, left: m.left - 1, until, gone: Math.min(m.gone, now + AFTER_MS) } });
+  }
+  return { buf, name: m.name };
+}
+async function sweep(store, now) {
+  try {
+    const { blobs } = await store.list({ prefix: 'f/' });
+    for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
+    const codes = await store.list({ prefix: 'c/' });
+    for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
+  } catch (e) {}
+}
+/* Can this person use this code now? */
+async function look(store, d, now) {
+  const m = /SQ-?([A-Z2-9]{6})(?![A-Z0-9])/.exec((d.text || '').toUpperCase());
+  let code = m && m[1];
+  if (d.do === 'done' && !code && /^\d{3,20}$/.test(d.who || '')) { const p = await store.get('p/' + d.who, { type: 'json' }); code = p && p.code; }   // the code this person opened last
+  const c = code ? await store.get('c/' + code, { type: 'json' }) : null;
+  const state = !c ? 'unknown' : c.used ? 'used' : c.until < now ? 'ended' : !d.who ? 'unknown' : c.agent === d.who && !c.test ? 'own' : c.who && c.who !== d.who ? 'other' : 'ok';
+  return { code, c, state };
+}
+
+async function act(d, key, store, base, now) {
+  if (d.do === 'again') {
+    const f = /^[a-f0-9]{48}$/.test(d.pick || '') && await store.getWithMetadata('f/' + d.pick, { type: 'arrayBuffer' }), m = f && f.metadata;
+    if (!f || !f.data || !m || !(m.gone > now)) return { state: 'ended' };
+    await store.set('f/' + d.pick, Buffer.from(f.data), { metadata: { ...m, taken: false, left: TAKES, until: Math.min(now + PICK_MS, m.gone) } });
+    return { state: 'ok', pick: d.pick };
+  }
+  if (d.do === 'link') {
+    if (!/^\d{3,20}$/.test(d.agent || '')) return { state: 'error' };
+    const code = pick(6);                                                         // one in 887 million, so no look-up first
+    const until = now + LINK_DAYS * DAY;
+    await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test });
+    await sweep(store, now);
+    return { state: 'ok', code: 'SQ-' + code, until: day(until, { day: 'numeric', month: 'long' }) };
+  }
+  if (d.do === 'open') {
+    const { code, c, state } = await look(store, d, now);
+    if (state !== 'ok') return { state, web: '' };
+    const web = c.web || token();
+    await store.setJSON('c/' + code, { ...c, who: d.who, web, hook: HOOK.test(d.hook || '') ? d.hook : c.hook });
+    if (/^\d{3,20}$/.test(d.who)) await store.setJSON('p/' + d.who, { code });
+    if (!c.web) { await store.setJSON('w/' + web, { code }); await store.set('t/sq', unseal(T.sq, key), { metadata: {} }); }   // the page has no key, so the blank waits in the private store
+    return { state, web: base + '/service-form/w/' + web };
+  }
+  if (d.do !== 'make' && d.do !== 'done') return { state: 'error' };
+  if (!d.name || !d.pol) return { state: 'error' };
+  let link = null;
+  if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
+  if (d.do === 'make' && d.kind === 'pmar') {
+    const r = await pmar(d, key); if (!r.full) return { state: 'toolong' };
+    const pick = await keep(store, r.bytes, 'PMAR-sample.pdf', now);
+    if (!d.agent) return { state: 'ok', pick, client: safe(d.name) };
+    if (await deliver(d.agent, pick, 'PMAR-sample.pdf')) return { state: 'ok', client: safe(d.name) };
+    await store.delete('f/' + pick); return { state: 'error' };
+  }
+  return finish(d, unseal(T.sq, key), store, now, link);
+}
+
+/* The file, as an ordinary attachment, then a few words if there are any. "sure" waits to see that WhatsApp took it. */
+const RIO = 'https://api.respond.io/v2/contact/id:', CHANNEL = 573325;
+async function deliver(agent, pick, name, text, sure) {
+  const key = process.env.RESPONDIO_TOKEN; if (!key || !/^\d{3,20}$/.test(agent || '')) return false;
+  const ask = async (path, body) => {
+    const res = await fetch(RIO + agent + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(4000) });
+    if (!res.ok) { console.error('service-form respond.io', res.status); return null; }
+    return res.json();
+  };
+  try {
+    const m = await ask('/message', { channelId: CHANNEL, message: { type: 'attachment', attachment: { type: 'file', url: 'https://factfind360.com/service-form/f/' + pick + '/' + name } } });
+    if (!m || !m.messageId) return false;
+    for (let i = 0; sure && i < 2; i++) {
+      await new Promise(f => setTimeout(f, 1500));
+      const st = ((await ask('/message/' + m.messageId)) || {}).status || [];
+      if (st.some(x => x.value === 'failed')) return false;
+      if (st.some(x => x.value === 'sent' || x.value === 'delivered')) break;
+    }
+    if (text) await ask('/message', { channelId: CHANNEL, message: { type: 'text', text } }).catch(() => null);
+    return true;
+  } catch (e) { console.error('service-form send', e && e.name); return false; }
+}
+
+/* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
+async function finish(d, blank, store, now, link) {
+  const bytes = await questionnaire(d, blank, now, !!link);
+  const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
+  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '' };
+  const to = link ? link.c.agent : d.agent || '';
+  if (to) {
+    const words = link && "📋 *Your client's answers are in*\n\n*" + out.client + '*, policy ' + safe(d.pol) + ', has finished the service questionnaire. The filled form is above.\n\n*To look at first:*\n' + out.look + '\n\nPlease check the form, then have your client sign it.';
+    if (await deliver(to, pick, 'Service-Questionnaire.pdf', words, !!link)) out.told = 'file';
+    else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
+    if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
+    else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
+  }
+  if (link) await store.setJSON('c/' + link.code, { ...link.c, who: d.who, used: now });
+  await sweep(store, now);
+  return out;
+}
+const HOOK = /^https:\/\/hooks\.respond\.io\/workflows\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
+async function tell(hook, body) {
+  try { return (await fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(6000) })).ok; } catch (e) { return false; }
+}
+
+/* ── the web page ──────────────────────────────────────────────────────── */
+const ENDED = 'This link has ended. Please ask your agent for a new one.';
+async function web(method, t, body, store, now) {
+  const w = /^[a-f0-9]{48}$/.test(t) ? await store.get('w/' + t, { type: 'json' }) : null, c = w ? await store.get('c/' + w.code, { type: 'json' }) : null;
+  const good = c && c.web === t && !c.used && c.until > now;
+  if (method !== 'POST') return html(good ? PAGE.form(c.test) : PAGE.closed(ENDED));
+  if (!good) return json({ state: c && c.used ? 'used' : 'ended' });
+  let j; try { j = JSON.parse(body); } catch (e) { return json({ state: 'error' }); }
+  const d = { name: clean(j.name).slice(0, 120), pol: clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
+  if (!d.name || !d.pol) return json({ state: 'error' });
+  for (let i = 0; i < 20; i++) {                                                   // only answers the page offers
+    const q = PAGE.Q[i], v = j['a' + (i + 1)]; if (!q.o.includes(v)) return json({ state: 'error' }); d['a' + (i + 1)] = v;
+    if (q.f && v === 'Yes') { if (!q.f.o.includes(j[q.f.k])) return json({ state: 'error' }); d[q.f.k] = j[q.f.k]; }
+  }
+  d.q_nt = d.note ? 'Yes, add a note' : 'Nothing to add';
+  const blank = await store.get('t/sq', { type: 'arrayBuffer' });
+  const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c });
+  return json({ state: r.state });                                                // the page never gets the file
+}
+const html = t => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }, body: t });
+
+exports.handler = async function (event) {
+  const h = event.headers || {}, host = String(h.host || h['x-forwarded-host'] || '').toLowerCase();
+  const parts = String(event.path || '').split('/').filter(Boolean), at = parts.lastIndexOf('service-form');
+  const what = parts[at + 1] || '', method = String(event.httpMethod || 'GET').toUpperCase(), now = Date.now();
+  const preview = /^deploy-preview-\d+--[a-z0-9-]+\.netlify\.app$/.test(host);
+  if (method === 'GET' && what === 'check') return plain(200, 'service-form ready' + (preview ? '; store ' + Object.keys(JSON.parse(Buffer.from(event.blobs || 'e30=', 'base64').toString('utf8'))).join(',') : ''));
+  if (method === 'GET' && what === 'try' && preview) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }, body: TRY };
+  let store;
+  try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
+
+  if ((method === 'GET' || method === 'HEAD') && what === 'f') {
+    const t = (parts[at + 2] || '').replace(/\.pdf$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
+    let f = null; try { f = await collect(store, t, method, now); } catch (e) { return plain(503, ''); }
+    if (!f) return plain(404, 'Not found');
+    return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
+      headers: { ...HEAD, 'Content-Type': 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
+  }
+  const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : event.body || '';
+  const base = 'https://' + (preview ? host : 'factfind360.com');
+  if (raw.length > 20000) return plain(413, '');
+  if (what === 'w' && (method === 'GET' || method === 'POST')) {
+    try { return await web(method, parts[at + 2] || '', raw, store, now); } catch (e) { console.error('service-form page', e && e.name, e && e.message); return method === 'POST' ? json({ state: 'error' }) : plain(503, 'Please try again in a minute.'); }
+  }
+  if (method !== 'POST') return plain(404, 'Not found');
+  const key = String(h['x-desk-key'] || '').trim();
+  if (!crypto.timingSafeEqual(sha(key), Buffer.from(T.KEY_HASH, 'hex'))) return plain(403, '');
+  try {
+    return json(await act(parse(raw), key, store, base, now));
+  } catch (e) { console.error('service-form', e && e.name, e && e.message); return json({ state: 'error' }); }   // never the answers
+};
+
+/* A plain page to try the desk's requests with made-up answers. Served on a pull request's own preview address only. */
+const TRY = String.raw`<!doctype html><meta name=robots content=noindex><title>Try service-form</title><h1>Try service-form (made-up clients only)</h1>
+<label>Key <input id=k size=50></label><br><label>Request <textarea id=b rows=8 cols=90></textarea></label><br><button id=s>Send</button> <button id=a>Run every check</button><pre id=o></pre><a id=l></a><ol id=c></ol>
+<script>const F=p=>'/service-form/f/'+p+'.pdf';s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.pick){l.href=F(j.pick);l.textContent='Open the form (works once)'}}catch(e){}}
+const ask=async(b,u)=>{const t=Date.now(),r=await fetch(u||'/service-form/do',{method:'POST',headers:u?{'Content-Type':'application/json'}:{'Content-Type':'application/x-www-form-urlencoded','x-desk-key':k.value},body:b});const j=await r.json();j.ms=Date.now()-t;return j};
+const say=(w,ok,j)=>{const x=document.createElement('li');x.textContent=(ok?'PASS ':'FAIL ')+w+' '+(j&&j.ms?j.ms+'ms ':'')+(ok?'':JSON.stringify(j));if(j&&(j.url||j.pick)){const y=document.createElement('a');y.href=j.url||F(j.pick);y.textContent=j.url?' page':' form';x.append(y)}c.append(x)};
+a.onclick=async()=>{c.textContent='';const A=['Yes','Yes','Yes','No','Yes','Every 6 months','Yes','Not sure','No','Yes','No','Not sure','No','Yes','Not sure','Yes','1 to 2 years ago','Yes','No','Yes'];
+const ans=A.map((v,i)=>'[[a'+(i+1)+']]'+v).join(''),more='[[f2]]My beneficiary[[f5]]A claim'+ans,tail='[[pol]]1000000001[[name]]Jane "Test" Doe & Sons[[note]]Call after 4.\nIt\'s about the "blue" form \\ 100%';
+let j=await ask('[[do]]make[[test]]1[[kind]]sq[[q_nt]]Yes, add a note'+more+tail);say('together questionnaire',j.state==='ok'&&j.pick,j);
+j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on "readings"\nfrom 2024 & 2025.');say('PMAR',j.state==='ok'&&j.pick,j);
+j=await ask(encodeURIComponent('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Sent as a form: "readings" & 100% = all.')+'=');say('PMAR sent as a form',j.state==='ok'&&j.pick,j);
+const L=async t=>(await ask('[[do]]link[[test]]'+t+'[[agent]]111')).code,O=(q,w)=>ask('[[do]]open[[who]]'+w+'[[text]]Service questionnaire '+q);
+let q=await L('1');j=await O(q,'222');say('new code opens',j.state==='ok'&&j.web,j);const web=j.web;j=await O(q,'333');say('someone else is refused',j.state==='other',j);j=await O(q,'222');say('same client may come back',j.state==='ok'&&j.web===web,j);
+j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+'[[text]]'+q+tail);say('answers on WhatsApp',j.state==='ok'&&j.agent==='111',j);j=await O(q,'222');say('code is ended after use',j.state==='used',j);
+q=await L('1');await O(q,'222');j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+tail);say('answers without the code',j.state==='ok'&&j.agent==='111',j);
+let t=await(await fetch(web)).text();say('its web page is closed too',t.includes('has ended'));
+q=await L('1');j=await O(q,'222');say('page to try by hand',!!j.web,{url:j.web});
+q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web page opens',t.includes('Twenty quick'));const d={name:'John Web',pol:'1000000002',note:''};A.forEach((v,i)=>d['a'+(i+1)]=v);d.f2='My premiums';d.f5='A payment';let r=await ask(JSON.stringify(d),j.web);say('answers on the web page',r.state==='ok'&&!r.pick&&!r.url,r);r=await ask(JSON.stringify(d),j.web);say('web page works once',r.state==='used',r);
+q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
+r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
+
+exports.internals = { deliver, parse, act, web, clean, flags, short, collect };   // for the test script only

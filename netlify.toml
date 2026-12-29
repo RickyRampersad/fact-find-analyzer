@@ -299,3 +299,17 @@
   to = "/index.html"
   status = 404
   force = true
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE SERVICE DESK'S FILLED FORMS (HELP 868)
+#
+# netlify/functions/service-form fills the service questionnaire and the PMAR
+# sample from the answers given on WhatsApp, and looks after the codes an agent
+# forwards to a client. A filled form reaches the chat as a file: WhatsApp collects
+# it from a random address that closes a minute after it is taken, or in 10 minutes.
+# ─────────────────────────────────────────────────────────────────────────────
+[[redirects]]
+  from = "/service-form/*"
+  to = "/.netlify/functions/service-form/:splat"
+  status = 200
+  force = true
