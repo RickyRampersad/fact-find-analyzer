@@ -1,0 +1,63 @@
+/* The client's page for the service questionnaire, on the branch homepage's look. Same 20 questions as on WhatsApp.
+   t = question, h = a line of help, o = answers, f = the follow-up asked on Yes. */
+const Q = [
+  {"t": "Are you satisfied with Guardian Life's service?", "o": ["Yes", "No"]},
+  {"t": "Is there anything about your policy you would like explained?", "o": ["Yes", "No"], "f": {"k": "f2", "t": "What would you like explained?", "o": ["My benefits", "My premiums", "My beneficiary", "Something else"]}},
+  {"t": "Are you happy with the explanations you've been given so far?", "o": ["Yes", "No"]},
+  {"t": "Are you happy with your policies and how you pay?", "o": ["Yes", "No"]},
+  {"t": "Is there any problem that was not sorted out for you?", "o": ["Yes", "No"], "f": {"k": "f5", "t": "What was not sorted out?", "o": ["A claim", "A payment", "A change I asked for", "Something else"]}},
+  {"t": "How often should your agent contact you?", "o": ["Every 3 months", "Every 6 months", "Every 12 months"]},
+  {"t": "Do you or your spouse have other policies with Guardian Life?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Do you have policies anywhere else?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Are your name and address correct on your policy?", "o": ["Yes", "No"]},
+  {"t": "Is your date of birth correct on your policy?", "o": ["Yes", "No"]},
+  {"t": "Is your beneficiary still correct?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Does your beneficiary know where your policies are kept?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Do you have a current Will?", "h": "A Will helps your family settle your affairs without delay.", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Are you in a group life or health plan at work?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Have you planned for your income if you could not work?", "o": ["Yes", "No", "Not sure"]},
+  {"t": "Do you own your home?", "o": ["Yes", "No"]},
+  {"t": "When was your financial plan last reviewed?", "o": ["This year", "1 to 2 years ago", "Longer, or never"]},
+  {"t": "Is there a friend or relative we could help?", "h": "Only if you wish.", "o": ["Yes", "No"]},
+  {"t": "Do you know someone who may like a career in life insurance?", "o": ["Yes", "No"]},
+  {"t": "Do you have any questions for us?", "o": ["Yes", "No"]}
+];
+const PARTS = { 1: 'The service', 7: 'Policies and details', 13: 'Family and protection', 18: 'Last ones' };
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const radios = (k, o) => '<div class="o">' + o.map(v => '<label><input type="radio" name="' + k + '" value="' + esc(v) + '" required><span>' + esc(v) + '</span></label>').join('') + '</div>';
+const CSS = `:root{--ground:#faf9f2;--card:#fff;--ink:#0d3f5e;--body:#2b3b47;--muted:#5b6670;--action:#00728d;--line:#e4e0d4;--bad:#a4262c;--text:'Inter',system-ui,-apple-system,'Segoe UI',Arial,sans-serif;--display:'Inter Tight','Inter',system-ui,Arial,sans-serif}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;scroll-padding-top:84px}body{margin:0;background:var(--ground);color:var(--body);font:1rem/1.55 var(--text)}
+.w{max-width:680px;margin:0 auto;padding:0 20px}header{position:sticky;top:0;background:var(--ground);border-bottom:1px solid var(--line);z-index:2}
+header .w{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:14px;padding-bottom:14px}header b{display:block;font:700 1.0625rem/1.2 var(--display);color:var(--ink)}header span{font-size:.875rem;color:var(--muted)}
+#n{font-weight:600;color:var(--ink);white-space:nowrap}h1{font:700 clamp(1.75rem,6vw,2.5rem)/1.1 var(--display);letter-spacing:-.02em;color:var(--ink);margin:32px 0 10px;text-wrap:balance}
+h2{font:700 1.25rem/1.2 var(--display);color:var(--ink);margin:36px 0 4px}p{margin:0 0 12px}.s{color:var(--muted);font-size:.9375rem}
+fieldset{border:0;border-bottom:1px solid var(--line);margin:0;padding:18px 0;min-width:0}legend{font-weight:600;color:var(--ink);padding:0;margin-bottom:10px;float:left;width:100%}legend+*{clear:both}
+.o{display:flex;flex-wrap:wrap;gap:10px}.o label{position:relative}.o input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.o span{display:block;min-width:84px;text-align:center;padding:11px 18px;border:1.5px solid #c9cfd3;border-radius:10px;background:var(--card);font-weight:500}
+.o input:checked+span{background:var(--ink);border-color:var(--ink);color:#fff}.o input:focus-visible+span{outline:3px solid var(--action);outline-offset:2px}
+.t{display:block;font-weight:600;color:var(--ink);margin:18px 0 0}.t input,.t textarea{display:block;width:100%;margin-top:6px;padding:12px 14px;border:1.5px solid #c9cfd3;border-radius:10px;background:var(--card);font:1rem/1.4 var(--text);color:var(--body)}
+.t :focus{outline:3px solid var(--action);outline-offset:1px}.fu{margin-top:16px;padding-left:16px;border-left:3px solid var(--action)}.fu p{font-weight:600;color:var(--ink)}
+button{width:100%;margin:28px 0 10px;min-height:54px;border:0;border-radius:12px;background:var(--action);color:#fff;font:700 1.0625rem/1 var(--text);cursor:pointer}button:disabled{opacity:.6}
+#e{color:var(--bad);font-weight:600;min-height:1.5em}.miss legend{color:var(--bad)}footer{color:var(--muted);font-size:.875rem;padding:24px 0 48px}[hidden]{display:none!important}.done{padding:56px 0}.test{background:#a4262c;color:#fff;text-align:center;font-weight:600;padding:6px 12px;font-size:.875rem}`;
+const shell = (body, test) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Service questionnaire, Ricky Rampersad Branch</title><meta name="theme-color" content="#faf9f2"><style>${CSS}</style></head><body>${test ? '<div class="test">TEST, please use a made-up client</div>' : ''}<header><div class="w"><div><b>Ricky Rampersad Branch</b><span>Guardian Life of the Caribbean</span></div><span id="n"></span></div></header><div class="w">${body}<footer>Private and confidential. Your answers go to your agent and this branch only.</footer></div>`;
+exports.closed = msg => shell('<div class="done"><h1>Service questionnaire</h1><p>' + esc(msg) + '</p></div>') + '</body></html>';
+exports.form = test => shell(`<main id="m"><h1>Service questionnaire</h1><p>Twenty quick questions about your Guardian Life policy. It helps us keep your policy right and look after you well.</p>
+<form id="f" novalidate><label class="t">Your full name, as it is on your policy<input name="name" autocomplete="name" maxlength="120" required></label>
+<label class="t">Your policy number<input name="pol" maxlength="120" required></label><p class="s" style="margin-top:6px">If there is more than one, put them all here.</p>
+${Q.map((q, i) => (PARTS[i + 1] ? '<h2>' + PARTS[i + 1] + '</h2>' : '') + '<fieldset><legend>' + (i + 1) + '. ' + esc(q.t) + '</legend>' + (q.h ? '<p class="s">' + esc(q.h) + '</p>' : '') + radios('a' + (i + 1), q.o) + (q.f ? '<div class="fu" data-for="a' + (i + 1) + '" hidden><p>' + esc(q.f.t) + '</p>' + radios(q.f.k, q.f.o) + '</div>' : '') + '</fieldset>').join('')}
+<label class="t">Anything you would like to add? (if you wish)<textarea name="note" rows="4" maxlength="1500"></textarea></label><p class="s" style="margin-top:6px">Please leave out ID numbers, bank details and anything medical.</p>
+<button id="b">Send my answers</button><p id="e" role="alert"></p></form></main>`, test) + `<script>
+const f=document.getElementById('f'),n=document.getElementById('n'),e=document.getElementById('e'),b=document.getElementById('b');
+const has=k=>!!f.querySelector('input[name="'+k+'"]:checked');
+function count(){let c=0;for(let i=1;i<=20;i++)if(has('a'+i))c++;n.textContent=c+' of 20'}
+f.addEventListener('change',ev=>{const k=ev.target.name;f.querySelectorAll('.fu').forEach(d=>{if(d.dataset.for===k){d.hidden=ev.target.value!=='Yes';if(d.hidden)d.querySelectorAll('input').forEach(x=>x.checked=false)}});const s=ev.target.closest('fieldset');if(s)s.classList.remove('miss');e.textContent='';count()});count();
+f.addEventListener('submit',async ev=>{ev.preventDefault();e.textContent='';
+for(const k of ['name','pol'])if(!f[k].value.trim()){e.textContent=k==='name'?'Please add your full name.':'Please add your policy number.';f[k].focus();return}
+let first=null,left=0;f.querySelectorAll('.o').forEach(o=>{if(o.closest('[hidden]'))return;const s=o.closest('fieldset');if(!o.querySelector(':checked')){left++;s.classList.add('miss');first=first||s}});
+if(first){e.textContent=left===1?'One question is still to be answered.':left+' questions are still to be answered.';first.scrollIntoView({behavior:'smooth'});return}
+b.disabled=true;b.textContent='Sending...';const d={};new FormData(f).forEach((v,k)=>d[k]=v);
+let r={};try{r=await(await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})).json()}catch(x){}
+if(r.state==='ok'){const m=document.getElementById('m');m.className='done';m.innerHTML='<h1>Thank you.</h1><p>Your answers are with your agent. They will bring your form for you to sign, and talk with you about anything you asked.</p><p>You can close this page.</p>'+(r.url?'<p><a href="'+r.url+'">Test only: open the filled form</a></p>':'');n.textContent='';scrollTo(0,0)}
+else{b.disabled=false;b.textContent='Send my answers';e.textContent=r.state==='used'||r.state==='ended'?'This link has ended. Please ask your agent for a new one.':'We could not send your answers just now. Please try again in a minute.'}});
+</script></body></html>`;
+exports.Q = Q;
