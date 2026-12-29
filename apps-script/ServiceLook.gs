@@ -4,21 +4,29 @@
  * WHY (29 December 2026, Ricky Rampersad): nothing is asked twice, and the agent only has to prepare the form in DocuSign.
  *
  * HOW
- *   1. factfind360.com/service-form calls this project with { action: 'svcform.look', ref: <random one-time name> }. The call is trusted for nothing.
- *   2. This script goes back to factfind360.com, to the one address written below, and collects the question, which works once, for a
- *      minute: the agent's number, the policy numbers and the client's name as typed. A name nobody issued collects nothing.
+ *   1. factfind360.com/service-form asks with a proof made from the desk's own key: the agent's number, the policy numbers and the
+ *      client's name as typed. Only the hash of that proof is here, and it opens nothing.
+ *   2. Without the key (a client on the web page) it sends a random one-time name instead. This script then collects the question from
+ *      factfind360.com, at the one address written below. It works once, for a minute. A name nobody issued collects nothing.
  *   3. It answers only when the policy is served by that agent (the branch manager sees every client of the branch) and the name on
  *      the Branch Portfolio is the same person. Anything else answers "not found", with no reason, so nobody learns whose client it is.
  *   The Branch Portfolio takes too long to open while somebody waits, so the few columns this needs are kept in the script cache,
- *   in 100 small parts, by help868Warm every ten minutes. Nothing is written anywhere else, and nothing here is logged.
+ *   in 100 small parts, by help868Warm once an hour. Nothing is written anywhere else, and nothing here is logged.
  *
  * TO SWITCH OFF  set ON: false and publish, or go back to the version before. The form then leaves the address and phone blank.
  */
-var SVL = { ON: true, ERRAND: 'https://factfind360.com/service-form/errand/', KEY: 'svl.v1.', TTL: 21600, ALL: ['A427'], PARTS: 100,
+var SVL = { ON: true, ERRAND: 'https://factfind360.com/service-form/errand/', KEY: 'svl.v1.', TTL: 21600, ALL: ['A427'], PARTS: 100, GID: 403453171, PROOF: 'f20e9d0d3eb33a751b17c00b6093e749028df6862c9629ff5bfe9b434785cfb2',   // the tab "Branch Portfolio"
+  PRACTICE: ['1000000001', ['JANE MARIE TEST DOE', '*', 'LP 1 SAMPLE STREET', 'EXAMPLE GARDENS', 'CHAGUANAS', '868-555-0100', '', '']],   // a made-up client any agent may practise with
   COLS: { pol: 'POLICY_ID', nm: 'CLIENT_FULL_NAME', ag: 'SERVICING_AGENT_ID', wr: 'WRITING_AGENT_ID', a1: 'ADDRESS_LINE_1', a2: 'ADDRESS_LINE_2', city: 'CITY', cell: 'CELL_PHONE', home: 'HOME_PHONE', work: 'BUSINESS_PHONE' } };
 
 function svlOut_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
-function svlLook_(ref) { try { return svlOut_(svlTry_(String(ref || ''))); } catch (e) { return svlOut_({ ok: false }); } }
+function svlLook_(b) {
+  try {
+    if (SVL.ON && b && b.look && svlSha_(String(b.proof || '')) === SVL.PROOF) return svlOut_(svlFind_(b.look.no, b.look.pols, b.look.name));
+    return svlOut_(svlTry_(String(b && b.ref || '')));
+  } catch (e) { return svlOut_({ ok: false }); }
+}
+function svlSha_(t) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, t).map(function (x) { return ('0' + (x & 255).toString(16)).slice(-2); }).join(''); }
 function svlPol_(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 function svlNo_(s) { var m = /(\d+)\s*$/.exec(String(s || '').trim()); return m ? 'A' + m[1].replace(/^0+/, '') : ''; }
 function svlPart_(pol) { var h = 0; for (var i = 0; i < pol.length; i++) h = (h * 31 + pol.charCodeAt(i)) % 100003; return h % SVL.PARTS; }
@@ -34,7 +42,7 @@ function svlFind_(agent, pols, name) {
   var no = svlNo_(agent); if (!no || !Array.isArray(pols)) return { ok: false };
   for (var i = 0; i < pols.length && i < 6; i++) {
     var p = svlPol_(pols[i]), part = p && svlRead_(svlPart_(p)), r = part && part[p]; if (!r) continue;
-    if (SVL.ALL.indexOf(no) < 0 && r[1] !== no) continue;
+    if (SVL.ALL.indexOf(no) < 0 && r[1] !== no && r[1] !== '*') continue;
     if (!help868SameName_(r[0], name)) continue;
     return { ok: true, found: true, a1: r[2], a2: r[3], city: r[4], cell: r[5], home: r[6], work: r[7] };
   }
@@ -42,18 +50,30 @@ function svlFind_(agent, pols, name) {
 }
 function svlRead_(n) {
   var c = CacheService.getScriptCache(), t = c.get(SVL.KEY + n);
-  if (t == null) { svlWarm(); t = c.get(SVL.KEY + n); }
+  if (t == null && !c.get(SVL.KEY + 'busy')) { svlWarm(); t = c.get(SVL.KEY + n); }
   return t ? JSON.parse(t) : null;
 }
-/** Every ten minutes with help868Warm. The parts are replaced one by one, so an answer is always there. */
+/** With help868Warm, once an hour: the list itself changes once a day. The parts stay for six hours, so an answer is always there. */
+function svlHourly() { if (SVL.ON && !CacheService.getScriptCache().get(SVL.KEY + 'done')) svlWarm(); }
+/** The one tab is fetched as plain text. Opening the whole workbook takes minutes when others are reading it. */
+function svlGrid_() {
+  var r = UrlFetchApp.fetch('https://docs.google.com/spreadsheets/d/' + tBookId_() + '/export?format=csv&gid=' + SVL.GID, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('The client list answered ' + r.getResponseCode());
+  return Utilities.parseCsv(r.getContentText('UTF-8'));
+}
 function svlWarm() {
-  var ss = help868Book_(), sh = ss && ss.getSheetByName('Branch Portfolio'); if (!sh) return 0;
-  var k = help868Cols_(sh, SVL.COLS); if (!k || !k.pol || !k.nm || !k.ag) return 0;
-  var parts = [], put = {}, n = 0, t = function (c, i) { return k[c] ? String(k[c][i] == null ? '' : k[c][i]).replace(/\s+/g, ' ').trim() : ''; };
+  var c = CacheService.getScriptCache(); c.put(SVL.KEY + 'busy', '1', 300);
+  var v = svlGrid_(), h = v[0].map(function (x) { return String(x).trim().toUpperCase(); }), ix = {}, parts = [], put = {}, n = 0;
+  Object.keys(SVL.COLS).forEach(function (k) { ix[k] = h.indexOf(SVL.COLS[k]); });
+  if (ix.pol < 0 || ix.nm < 0 || ix.ag < 0) throw new Error('The client list has other headings');
   for (var j = 0; j < SVL.PARTS; j++) parts.push({});
-  k.pol.forEach(function (v, i) { var p = svlPol_(v); if (!p) return; n++; parts[svlPart_(p)][p] = [t('nm', i), svlNo_(t('ag', i) || t('wr', i)), t('a1', i), t('a2', i), t('city', i), t('cell', i), t('home', i), t('work', i)]; });
+  v.slice(1).forEach(function (r) {
+    var t = function (k) { return ix[k] < 0 ? '' : String(r[ix[k]] == null ? '' : r[ix[k]]).replace(/\s+/g, ' ').trim(); }, p = svlPol_(t('pol')); if (!p) return;
+    n++; parts[svlPart_(p)][p] = [t('nm'), svlNo_(t('ag') || t('wr')), t('a1'), t('a2'), t('city'), t('cell'), t('home'), t('work')];
+  });
+  parts[svlPart_(SVL.PRACTICE[0])][SVL.PRACTICE[0]] = SVL.PRACTICE[1];
   parts.forEach(function (x, i) { put[SVL.KEY + i] = JSON.stringify(x); });
-  CacheService.getScriptCache().putAll(put, SVL.TTL);
+  c.putAll(put, SVL.TTL); c.put(SVL.KEY + 'done', '1', 3600); c.remove(SVL.KEY + 'busy');
   return n;
 }
 /** Run by hand: how many policies are held and how long it took. No names. */
