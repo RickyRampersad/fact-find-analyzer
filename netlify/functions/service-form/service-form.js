@@ -192,7 +192,7 @@ function flags(d) {
   if (d.a18 === 'Yes') f.push('Has someone we could help');
   if (d.a19 === 'Yes') f.push('Knows someone for a career with us');
   if (d.a20 === 'Yes') f.push('Has a question for you');
-  if (/^Yes/.test(d.q_nt || '') && d.note) f.push('Left a note');
+  if (/^Yes/.test(d.q_nt || '') && d.note) f.push('Left a note, on page 2 of the form');
   return f;
 }
 const NONE = 'Nothing urgent. Every answer is on the form.';
@@ -241,7 +241,7 @@ function openings(d) {
   if (d.m1 === 'Health costs') f.push('Health cover: it is on their mind today');
   if (/^Children/.test(d.m1 || '')) f.push('Education plan: their children\'s future is on their mind today');
   if (d.m1 === 'My retirement') f.push('Retirement plan: it is on their mind today');
-  if (n('a15')) f.push('Income protection: no plan yet if they could not work');
+  if (n('a15')) f.push('Income protection: no plan yet, or not sure, if they could not work');
   if (y('a16')) f.push('Mortgage protection: they own their home, so ask if it is covered');
   if (n('a14')) f.push('Life and health cover: no group plan at work, or not sure');
   if (y('a14')) f.push('Group plan at work: check what it leaves out, and what stays if they change jobs');
@@ -286,12 +286,15 @@ function opener(d) {
   const ask = why ? '*"You told us you bought your policy ' + why + '. Does it still do that the way you want?"*' : '*"Let me show you, in plain words, what your policy does for you today. Then you tell me what is missing."*';
   return ask + (d.w2 ? '\n' + (good ? 'They already feel its value, so build on that.' : 'They may not see its value yet. Explain what they have before you offer anything new.') : '');
 }
+/* "Not sure" is never quoted to the agent as a "No". */
+const UNSURE = { "My beneficiary doesn't know where my policies are.": ['a12', "I'm not sure my beneficiary knows where my policies are."], 'I have not planned for my income if I could not work.': ['a15', "I'm not sure I have planned for my income if I could not work."], 'I do not have a current Will.': ['a13', "I'm not sure I have a current Will."] };
+const quote = (d, said) => UNSURE[said] && d[UNSURE[said][0]] === 'Not sure' ? UNSURE[said][1] : said;
 /* What the agent reads before the meeting. */
 function brief(d) {
   const w = [['m1', 'On their mind today'], ['w1', 'Why they bought their policy'], ['w2', 'How it has helped them'], ['m3', 'Best time to reach them']].filter(([k]) => d[k]).map(([k, t]) => '• ' + t + ': *' + safe(d[k]) + '*').join('\n');
   const c = COACH.filter(([fits]) => fits(d)).slice(0, 2);
   return (w ? '*Before you meet*\n' + w + '\n\n' : '') + (opener(d) ? '*Open with this*\n' + opener(d) + '\n\n' : '')
-    + c.map(([, said, tells, focus, [a, b], opens], i) => '*' + (i ? 'Then talk about this' : 'Start here') + '*\n' + 'They told us: _"' + said + '"_\nWhat it tells you: ' + tells + '\nYour focus: ' + focus + '\nAsk: *"' + a + '"*\nThen ask: *"' + b + '"*\nWhere it can lead: ' + opens).join('\n\n')
+    + c.map(([, said, tells, focus, [a, b], opens], i) => '*' + (i ? 'Then talk about this' : 'Start here') + '*\n' + 'They told us: _"' + quote(d, said) + '"_\nWhat it tells you: ' + tells + '\nYour focus: ' + focus + '\nAsk: *"' + a + '"*\nThen ask: *"' + b + '"*\nWhere it can lead: ' + opens).join('\n\n')
     + (c.length ? '\n\n' : '') + (pays(d) ? pays(d) + '\n\n' : '') + '*Also on the form*\n' + lines(flags(d)) + (openings(d).length ? '\n\n*Other openings*\n' + lines(openings(d).slice(0, 4)) : '');
 }
 /* The client's answers in a few lines, for when the picture of the form can't be shown. WhatsApp takes 1,024 characters in a question. */
@@ -360,8 +363,8 @@ function told(t) {
 }
 /* The practice client. Anything made with this policy number is marked TEST and may be opened by the agent who made it. */
 const PRACTICE = '1000000001', practice = pol => String(pol || '').trim() === PRACTICE;
-/* THE SWITCH for real clients. Until Ricky Rampersad has seen the made-up run, a link can be made for the practice client only. */
-const CLIENTS_ON = false;
+/* THE SWITCH for real clients. On since 29 December 2026, after the made-up client passed on WhatsApp and in the browser. Set it to false and a link can be made for the practice client only. */
+const CLIENTS_ON = true;
 const SOON = 'Sending it to your client opens very soon. For now, please go through it together with your client, right here on WhatsApp.';
 const NOLINK = 'We could not make the link just now. Please try again in a few minutes, or go through it together with your client here.';
 const first = n => safe(n).split(' ')[0].slice(0, 30), ending = pol => PAGE.NONE.test(pol) ? 'no policy with us yet' : 'policy ending *' + safe(pol).split(/[, ]+/)[0].slice(-4) + '*';
