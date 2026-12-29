@@ -184,13 +184,15 @@ async function sweep(store, now) {
     const { blobs } = await store.list({ prefix: 'f/' });
     for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.until > now)) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
-    for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); } }
+    for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
   } catch (e) {}
 }
 /* Can this person use this code now? */
 async function look(store, d, now) {
   const m = /SQ-?([A-Z2-9]{6})(?![A-Z0-9])/.exec((d.text || '').toUpperCase());
-  const code = m && m[1], c = code ? await store.get('c/' + code, { type: 'json' }) : null;
+  let code = m && m[1];
+  if (d.do === 'done' && !code && /^\d{3,20}$/.test(d.who || '')) { const p = await store.get('p/' + d.who, { type: 'json' }); code = p && p.code; }   // the code this person opened last
+  const c = code ? await store.get('c/' + code, { type: 'json' }) : null;
   const state = !c ? 'unknown' : c.used ? 'used' : c.until < now ? 'ended' : !d.who ? 'unknown' : c.agent === d.who && !c.test ? 'own' : c.who && c.who !== d.who ? 'other' : 'ok';
   return { code, c, state };
 }
@@ -209,6 +211,7 @@ async function act(d, key, store, base, now) {
     if (state !== 'ok') return { state, web: '' };
     const web = c.web || token();
     await store.setJSON('c/' + code, { ...c, who: d.who, web, hook: HOOK.test(d.hook || '') ? d.hook : c.hook });
+    if (/^\d{3,20}$/.test(d.who)) await store.setJSON('p/' + d.who, { code });
     if (!c.web) { await store.setJSON('w/' + web, { code }); await store.set('t/sq', unseal(T.sq, key), { metadata: {} }); }   // the page has no key, so the blank waits in the private store
     return { state, web: base + '/service-form/w/' + web };
   }
@@ -307,6 +310,7 @@ j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]
 const L=async t=>(await ask('[[do]]link[[test]]'+t+'[[agent]]111')).code,O=(q,w)=>ask('[[do]]open[[who]]'+w+'[[text]]Service questionnaire '+q);
 let q=await L('1');j=await O(q,'222');say('new code opens',j.state==='ok'&&j.web,j);const web=j.web;j=await O(q,'333');say('someone else is refused',j.state==='other',j);j=await O(q,'222');say('same client may come back',j.state==='ok'&&j.web===web,j);
 j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+'[[text]]'+q+tail);say('answers on WhatsApp',j.state==='ok'&&j.agent==='111',j);j=await O(q,'222');say('code is ended after use',j.state==='used',j);
+q=await L('1');await O(q,'222');j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+tail);say('answers without the code',j.state==='ok'&&j.agent==='111',j);
 let t=await(await fetch(web)).text();say('its web page is closed too',t.includes('has ended'));
 q=await L('1');j=await O(q,'222');say('page to try by hand',!!j.web,{url:j.web});
 q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web page opens',t.includes('Twenty quick'));const d={name:'John Web',pol:'1000000002',note:''};A.forEach((v,i)=>d['a'+(i+1)]=v);d.f2='My premiums';d.f5='A payment';let r=await ask(JSON.stringify(d),j.web);say('answers on the web page',r.state==='ok'&&r.url,r);r=await ask(JSON.stringify(d),j.web);say('web page works once',r.state==='used',r);
