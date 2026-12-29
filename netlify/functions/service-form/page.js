@@ -57,7 +57,7 @@ let first=null,left=0;f.querySelectorAll('.o').forEach(o=>{if(o.closest('[hidden
 if(first){e.textContent=left===1?'One question is still to be answered.':left+' questions are still to be answered.';first.scrollIntoView({behavior:'smooth',block:'center'});return}
 b.disabled=true;b.textContent='Sending...';const d={};new FormData(f).forEach((v,k)=>d[k]=v);
 let r={};try{r=await(await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)})).json()}catch(x){}
-if(r.state==='ok'){const m=document.getElementById('m');m.className='done';m.innerHTML='<h1>Thank you.</h1><p>Your answers are with your agent. They will bring your form for you to sign, and talk with you about anything you asked.</p><p>You can close this page.</p>'+(r.url?'<p><a href="'+r.url+'">Test only: open the filled form</a></p>':'');n.textContent='';scrollTo(0,0)}
+if(r.state==='ok'){const m=document.getElementById('m');m.className='done';m.innerHTML='<h1>Thank you.</h1><p>Your answers are with your agent. They will bring your form for you to sign, and talk with you about anything you asked.</p><p>You can close this page.</p>';n.textContent='';scrollTo(0,0)}
 else{b.disabled=false;b.textContent='Send my answers';e.textContent=r.state==='used'||r.state==='ended'?'This link has ended. Please ask your agent for a new one.':'We could not send your answers just now. Please try again in a minute.'}});
 </script></body></html>`;
 exports.Q = Q;

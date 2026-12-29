@@ -3,7 +3,9 @@
  *
  * WHAT IT DOES
  *   make   fills the service questionnaire (2000-03-147) or the PMAR sample from the answers given in the chat,
- *          and returns an address where the filled form opens for 24 hours.
+ *          and keeps it for WhatsApp to collect. The desk's "form to the agent" workflow is told "pick", which it puts in the
+ *          address of the file it sends, so the form arrives in the chat as a PDF. No person is ever shown an address.
+ *   again  opens the collecting address once more when WhatsApp could not take the file.
  *   link   makes a code (SQ-XXXXXX) for one agent to forward to one client. It ends after 14 days or once it is used.
  *   open   says whether a code can still be used, before the client sees any question.
  *   done   the client has finished on WhatsApp: fills the form, ends the code, and tells the agent's chat.
@@ -11,7 +13,10 @@
  *          still good, from its own random address, and ends the same way as done.
  *
  * WHAT IT HOLDS
- *   Filled forms, under a random 48-character address, for 24 hours. Codes, with the agent's respond.io contact number, the
+ *   Filled forms, under a random 48-character name. The collecting address works for 10 minutes and closes a minute after the
+ *   first collection, because respond.io and WhatsApp may each take the file once (as desk-pdf found for the fact find). In case
+ *   the send fails, the form then waits in the private store, where no address opens it: 15 minutes if it was collected, up to
+ *   24 hours if it never was. Codes, with the agent's respond.io contact number, the
  *   respond.io address that wakes the agent's chat and, once opened, the opener's contact number. No client name is ever kept with a code. Everything past its time is deleted.
  *   Nothing is in this file that opens anything: requests need the desk's key, and only its hash is in templates.js.
  *
@@ -26,10 +31,10 @@ const T = require('./templates.js');
 const PAGE = require('./page.js');
 
 const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
-const FILE_HOURS = 24, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
+const PICK_MS = 10 * 60000, TAKEN_MS = 60000, TAKES = 5, AFTER_MS = 15 * 60000, HOLD_MS = 24 * 3600000, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
 const DAY = 86400000, ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';       // no 0/O, 1/I/L
 const INK = rgb(0.06, 0.16, 0.42), RED = rgb(0.75, 0.05, 0.05), GREY = rgb(0.35, 0.35, 0.35);
-const FIELDS = ['do', 'test', 'kind', 'agent', 'who', 'hook', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'text', 'pol', 'name', 'req', 'note'];
+const FIELDS = ['do', 'test', 'kind', 'agent', 'who', 'hook', 'pick', 'spec', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'text', 'pol', 'name', 'req', 'note'];
 
 const json = o => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(o) });
 const plain = (code, t) => ({ statusCode: code, headers: { ...HEAD, 'Content-Type': 'text/plain; charset=utf-8' }, body: t });
@@ -162,7 +167,15 @@ function flags(d) {
   if (d.a19 === 'Yes') f.push('Knows someone for a career with us');
   if (d.a20 === 'Yes') f.push('Has a question for you');
   if (/^Yes/.test(d.q_nt || '') && d.note) f.push('Left a note');
-  return f.length ? f.map(x => '• ' + x).join('\n') : 'Nothing urgent. Every answer is on the form.';
+  return f;
+}
+const NONE = 'Nothing urgent. Every answer is on the form.';
+const lines = f => f.length ? f.map(x => '• ' + x).join('\n') : NONE;
+/* The same on one line, for WhatsApp's approved message, which takes no line breaks and 1,024 characters in all. */
+function short(f) {
+  let t = '', k = 0;
+  for (; k < f.length; k++) { const n = t + (t ? '; ' : '') + f[k]; if (n.length > 480) break; t = n; }
+  return !f.length ? NONE : t + (k < f.length ? '; and ' + (f.length - k) + ' more on the form.' : '.');
 }
 /* Safe to drop into a message or another request. */
 const safe = s => String(s).replace(/["\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -178,13 +191,25 @@ function open(event, h, name) {
 /* ── storage ───────────────────────────────────────────────────────────── */
 async function keep(store, bytes, name, now) {
   const t = token();
-  await store.set('f/' + t, Buffer.from(bytes), { metadata: { name, until: now + FILE_HOURS * 3600000 } });
-  return '/service-form/f/' + t + '/' + encodeURIComponent(name);
+  await store.set('f/' + t, Buffer.from(bytes), { metadata: { name, until: now + PICK_MS, gone: now + HOLD_MS, left: TAKES } });
+  return t;
+}
+/* One collection. The first one brings the closing time down to a minute from then. */
+async function collect(store, t, method, now) {
+  const got = await store.getWithMetadata('f/' + t, { type: 'arrayBuffer' }), m = got && got.metadata;
+  if (!got || !got.data || !m) return null;
+  if (!(m.until > now) || m.left < 1) { if (!(m.gone > now)) await store.delete('f/' + t); return null; }
+  const buf = Buffer.from(got.data);
+  if (method === 'GET') {
+    const until = Math.min(m.until, m.taken ? m.until : now + TAKEN_MS);
+    await store.set('f/' + t, buf, { metadata: { ...m, taken: true, left: m.left - 1, until, gone: Math.min(m.gone, now + AFTER_MS) } });
+  }
+  return { buf, name: m.name };
 }
 async function sweep(store, now) {
   try {
     const { blobs } = await store.list({ prefix: 'f/' });
-    for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.until > now)) await store.delete(b.key); }
+    for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
     for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
   } catch (e) {}
@@ -200,6 +225,12 @@ async function look(store, d, now) {
 }
 
 async function act(d, key, store, base, now) {
+  if (d.do === 'again') {
+    const f = /^[a-f0-9]{48}$/.test(d.pick || '') && await store.getWithMetadata('f/' + d.pick, { type: 'arrayBuffer' }), m = f && f.metadata;
+    if (!f || !f.data || !m || !(m.gone > now)) return { state: 'ended' };
+    await store.set('f/' + d.pick, Buffer.from(f.data), { metadata: { ...m, taken: false, left: TAKES, until: Math.min(now + PICK_MS, m.gone) } });
+    return { state: 'ok', pick: d.pick };
+  }
   if (d.do === 'link') {
     if (!/^\d{3,20}$/.test(d.agent || '')) return { state: 'error' };
     const code = pick(6);                                                         // one in 887 million, so no look-up first
@@ -223,21 +254,24 @@ async function act(d, key, store, base, now) {
   if (d.do === 'done') { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
   if (d.do === 'make' && d.kind === 'pmar') {
     const r = await pmar(d, key); if (!r.full) return { state: 'toolong' };
-    return { state: 'ok', url: base + await keep(store, r.bytes, 'PMAR-sample.pdf', now), client: safe(d.name) };
+    return { state: 'ok', pick: await keep(store, r.bytes, 'PMAR-sample.pdf', now), client: safe(d.name) };
   }
-  return finish(d, unseal(T.sq, key), store, base, now, link);
+  return finish(d, unseal(T.sq, key), store, now, link);
 }
 
-/* Fills the form, tells the agent when a client did this alone, and only then ends the code. */
-async function finish(d, blank, store, base, now, link) {
+/* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
+async function finish(d, blank, store, now, link) {
   const bytes = await questionnaire(d, blank, now, !!link);
-  const url = base + await keep(store, bytes, 'Service-Questionnaire.pdf', now);
-  const out = { state: 'ok', url, client: safe(d.name), look: flags(d), agent: link ? link.c.agent : '', told: '' };
-  if (link) {
-    if (link.c.hook) out.told = await tell(link.c.hook, { agent: link.c.agent, client: out.client, url, kind: 'Service questionnaire', look: out.look }) ? 'yes' : 'no';
-    if (out.told !== 'yes' && !link.c.test) return { state: 'error' };            // the agent would never know: let the client try again
-    await store.setJSON('c/' + link.code, { ...link.c, who: d.who, used: now });
+  const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
+  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '' };
+  const hook = link ? link.c.hook : HOOK.test(d.hook || '') && /^\d{3,20}$/.test(d.agent || '') ? d.hook : '';
+  if (hook) {
+    out.agent = link ? link.c.agent : d.agent;
+    out.told = await tell(hook, { agent: out.agent, client: out.client, pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
   }
+  if (out.told === 'yes') out.pick = '';                                          // it has gone to the workflow that sends it
+  else if (link ? !link.c.test : d.hook) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
+  if (link) await store.setJSON('c/' + link.code, { ...link.c, who: d.who, used: now });
   await sweep(store, now);
   return out;
 }
@@ -248,7 +282,7 @@ async function tell(hook, body) {
 
 /* ── the web page ──────────────────────────────────────────────────────── */
 const ENDED = 'This link has ended. Please ask your agent for a new one.';
-async function web(method, t, body, store, base, now) {
+async function web(method, t, body, store, now) {
   const w = /^[a-f0-9]{48}$/.test(t) ? await store.get('w/' + t, { type: 'json' }) : null, c = w ? await store.get('c/' + w.code, { type: 'json' }) : null;
   const good = c && c.web === t && !c.used && c.until > now;
   if (method !== 'POST') return html(good ? PAGE.form(c.test) : PAGE.closed(ENDED));
@@ -262,8 +296,8 @@ async function web(method, t, body, store, base, now) {
   }
   d.q_nt = d.note ? 'Yes, add a note' : 'Nothing to add';
   const blank = await store.get('t/sq', { type: 'arrayBuffer' });
-  const r = await finish(d, Buffer.from(blank), store, base, now, { code: w.code, c });
-  return json(c.test ? { state: r.state, url: r.url } : { state: r.state });       // a real client never gets the file address
+  const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c });
+  return json({ state: r.state });                                                // the page never gets the file
 }
 const html = t => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }, body: t });
 
@@ -278,18 +312,17 @@ exports.handler = async function (event) {
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
   if ((method === 'GET' || method === 'HEAD') && what === 'f') {
-    const t = parts[at + 2] || ''; if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
-    let got = null; try { got = await store.getWithMetadata('f/' + t, { type: 'arrayBuffer' }); } catch (e) { return plain(503, 'Please try again in a minute.'); }
-    if (!got || !got.data || !(got.metadata && got.metadata.until > now)) return plain(404, 'This form is no longer here. Forms open for 24 hours. Please ask for it again on HELP 868.');
-    const buf = Buffer.from(got.data);
-    return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? buf.toString('base64') : '',
-      headers: { ...HEAD, 'Content-Type': 'application/pdf', 'Content-Length': String(buf.length), 'Content-Disposition': 'inline; filename="' + got.metadata.name + '"' } };
+    const t = (parts[at + 2] || '').replace(/\.pdf$/, ''); if (!/^[a-f0-9]{48}$/.test(t)) return plain(404, 'Not found');
+    let f = null; try { f = await collect(store, t, method, now); } catch (e) { return plain(503, ''); }
+    if (!f) return plain(404, 'Not found');
+    return { statusCode: 200, isBase64Encoded: method === 'GET', body: method === 'GET' ? f.buf.toString('base64') : '',
+      headers: { ...HEAD, 'Content-Type': 'application/pdf', 'Content-Length': String(f.buf.length), 'Content-Disposition': 'inline; filename="' + f.name + '"' } };
   }
   const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : event.body || '';
   const base = 'https://' + (preview ? host : 'factfind360.com');
   if (raw.length > 20000) return plain(413, '');
   if (what === 'w' && (method === 'GET' || method === 'POST')) {
-    try { return await web(method, parts[at + 2] || '', raw, store, base, now); } catch (e) { console.error('service-form page', e && e.name, e && e.message); return method === 'POST' ? json({ state: 'error' }) : plain(503, 'Please try again in a minute.'); }
+    try { return await web(method, parts[at + 2] || '', raw, store, now); } catch (e) { console.error('service-form page', e && e.name, e && e.message); return method === 'POST' ? json({ state: 'error' }) : plain(503, 'Please try again in a minute.'); }
   }
   if (method !== 'POST') return plain(404, 'Not found');
   const key = String(h['x-desk-key'] || '').trim();
@@ -302,22 +335,22 @@ exports.handler = async function (event) {
 /* A plain page to try the desk's requests with made-up answers. Served on a pull request's own preview address only. */
 const TRY = String.raw`<!doctype html><meta name=robots content=noindex><title>Try service-form</title><h1>Try service-form (made-up clients only)</h1>
 <label>Key <input id=k size=50></label><br><label>Request <textarea id=b rows=8 cols=90></textarea></label><br><button id=s>Send</button> <button id=a>Run every check</button><pre id=o></pre><a id=l></a><ol id=c></ol>
-<script>s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.url){l.href=j.url;l.textContent='Open the form'}}catch(e){}}
+<script>const F=p=>'/service-form/f/'+p+'.pdf';s.onclick=async()=>{o.textContent='...';const r=await fetch('/service-form/do',{method:'POST',headers:{'Content-Type':'text/plain','x-desk-key':k.value},body:b.value});const t=await r.text();o.textContent=r.status+' '+t;try{const j=JSON.parse(t);if(j.pick){l.href=F(j.pick);l.textContent='Open the form (works once)'}}catch(e){}}
 const ask=async(b,u)=>{const t=Date.now(),r=await fetch(u||'/service-form/do',{method:'POST',headers:u?{'Content-Type':'application/json'}:{'Content-Type':'application/x-www-form-urlencoded','x-desk-key':k.value},body:b});const j=await r.json();j.ms=Date.now()-t;return j};
-const say=(w,ok,j)=>{const x=document.createElement('li');x.textContent=(ok?'PASS ':'FAIL ')+w+' '+(j&&j.ms?j.ms+'ms ':'')+(ok?'':JSON.stringify(j));if(j&&j.url){const y=document.createElement('a');y.href=j.url;y.textContent=' form';x.append(y)}c.append(x)};
+const say=(w,ok,j)=>{const x=document.createElement('li');x.textContent=(ok?'PASS ':'FAIL ')+w+' '+(j&&j.ms?j.ms+'ms ':'')+(ok?'':JSON.stringify(j));if(j&&(j.url||j.pick)){const y=document.createElement('a');y.href=j.url||F(j.pick);y.textContent=j.url?' page':' form';x.append(y)}c.append(x)};
 a.onclick=async()=>{c.textContent='';const A=['Yes','Yes','Yes','No','Yes','Every 6 months','Yes','Not sure','No','Yes','No','Not sure','No','Yes','Not sure','Yes','1 to 2 years ago','Yes','No','Yes'];
 const ans=A.map((v,i)=>'[[a'+(i+1)+']]'+v).join(''),more='[[f2]]My beneficiary[[f5]]A claim'+ans,tail='[[pol]]1000000001[[name]]Jane "Test" Doe & Sons[[note]]Call after 4.\nIt\'s about the "blue" form \\ 100%';
-let j=await ask('[[do]]make[[test]]1[[kind]]sq[[q_nt]]Yes, add a note'+more+tail);say('together questionnaire',j.state==='ok'&&j.url,j);
-j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on "readings"\nfrom 2024 & 2025.');say('PMAR',j.state==='ok'&&j.url,j);
-j=await ask(encodeURIComponent('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Sent as a form: "readings" & 100% = all.')+'=');say('PMAR sent as a form',j.state==='ok'&&j.url,j);
+let j=await ask('[[do]]make[[test]]1[[kind]]sq[[q_nt]]Yes, add a note'+more+tail);say('together questionnaire',j.state==='ok'&&j.pick,j);
+j=await ask('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Please comment on "readings"\nfrom 2024 & 2025.');say('PMAR',j.state==='ok'&&j.pick,j);
+j=await ask(encodeURIComponent('[[do]]make[[test]]1[[kind]]pmar[[spec]]Yes[[pol]]1000000001[[name]]Jane Q Doe[[req]]Sent as a form: "readings" & 100% = all.')+'=');say('PMAR sent as a form',j.state==='ok'&&j.pick,j);
 const L=async t=>(await ask('[[do]]link[[test]]'+t+'[[agent]]111')).code,O=(q,w)=>ask('[[do]]open[[who]]'+w+'[[text]]Service questionnaire '+q);
 let q=await L('1');j=await O(q,'222');say('new code opens',j.state==='ok'&&j.web,j);const web=j.web;j=await O(q,'333');say('someone else is refused',j.state==='other',j);j=await O(q,'222');say('same client may come back',j.state==='ok'&&j.web===web,j);
 j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+'[[text]]'+q+tail);say('answers on WhatsApp',j.state==='ok'&&j.agent==='111',j);j=await O(q,'222');say('code is ended after use',j.state==='used',j);
 q=await L('1');await O(q,'222');j=await ask('[[do]]done[[who]]222[[q_nt]]Nothing to add'+more+tail);say('answers without the code',j.state==='ok'&&j.agent==='111',j);
 let t=await(await fetch(web)).text();say('its web page is closed too',t.includes('has ended'));
 q=await L('1');j=await O(q,'222');say('page to try by hand',!!j.web,{url:j.web});
-q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web page opens',t.includes('Twenty quick'));const d={name:'John Web',pol:'1000000002',note:''};A.forEach((v,i)=>d['a'+(i+1)]=v);d.f2='My premiums';d.f5='A payment';let r=await ask(JSON.stringify(d),j.web);say('answers on the web page',r.state==='ok'&&r.url,r);r=await ask(JSON.stringify(d),j.web);say('web page works once',r.state==='used',r);
+q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web page opens',t.includes('Twenty quick'));const d={name:'John Web',pol:'1000000002',note:''};A.forEach((v,i)=>d['a'+(i+1)]=v);d.f2='My premiums';d.f5='A payment';let r=await ask(JSON.stringify(d),j.web);say('answers on the web page',r.state==='ok'&&!r.pick&&!r.url,r);r=await ask(JSON.stringify(d),j.web);say('web page works once',r.state==='used',r);
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { parse, act, web, clean, flags };   // for the test script only
+exports.internals = { parse, act, web, clean, flags, short, collect };   // for the test script only
