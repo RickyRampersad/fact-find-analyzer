@@ -100,6 +100,18 @@ const ROW = [156, 178.2, 200.3, 222.4, 244.5, 266.7, 291, 313.2, 335.3, 357.4, 3
 const LEFT = [298.7, 251.3, 230.4, 401.5, 360.2, 392.6, 318.8, 175.2, 174.9, 143.4, 204.6, 291, 303.8, 295.6, 419.1, 168.4, 313.3, 292.7, 392.5, 146.6];  // where each dotted line starts
 const SHORT = { 'Every 3 months': '3 mths', 'Every 6 months': '6 mths', 'Every 12 months': '12 mths', 'A change I asked for': 'A change' };
 
+/* The foot of the form, so nothing is typed twice and the agent only has to prepare it in DocuSign. d.on is the agent, d.known the
+   client's address and phone from the branch's own list. The signatures, their dates and the agent's comments stay blank. */
+function bottom(p, d) {
+  const up = t => String(t || '').toUpperCase(), k = d.known || {}, on = d.on || {};
+  p.fit(264, 758.9, up(d.name), 9.5, 306);
+  if (!PAGE.NONE.test(d.pol)) p.fit(378, 700.2, d.pol, 9.5, 192);
+  if (on.name) { p.fit(122, 719.4, on.name, 9.5, 446); p.fit(176, 904.8, up(on.name), 9.5, 156); }
+  if (on.no) p.fit(416, 913.8, on.no, 9.5, 154);
+  if (k.a1 && d.a9 !== 'No') { p.fit(131, 811.2, up(k.a1), 9, 185); p.fit(42, 835.6, up([k.a2, k.city].filter(Boolean).join(', ')), 9, 274); }
+  p.fit(143, 858.9, k.home || (k.cell ? k.cell + ' (mobile)' : ''), 9, 173); p.fit(376, 858.9, k.work || (k.home && k.cell ? k.cell + ' (mobile)' : ''), 9, 194);
+}
+
 async function questionnaire(d, blank, now, own) {
   const doc = await PDFDocument.load(blank), page = doc.getPage(0);
   const mono = await doc.embedFont(StandardFonts.CourierBold), sans = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -116,9 +128,10 @@ async function questionnaire(d, blank, now, own) {
   }
   for (const [k, t] of [['m1', 'What matters most to me right now'], ['m2', 'What I would like from our meeting'], ['m3', 'The best time to reach me']]) if (d[k]) more.push([t, d[k]]);
   if (/^Yes/.test(d.q_nt || '') && d.note) { more.push(['Added by the client', d.note]); if (d.a20 === 'Yes') p.put(149, 595, 'See addendum', 8); }
+  bottom(p, d);
   const how = own ? 'Answered by the client' : 'Answered by the client with the agent on WhatsApp';
   const foot = (pg) => {
-    const t = how + ', ' + day(now, { day: 'numeric', month: 'long', year: 'numeric' }) + '. Not signed.';
+    const t = how + ', ' + day(now, { day: 'numeric', month: 'long', year: 'numeric' }) + '.';
     pg.drawText(t, { x: 572.4 - sans.widthOfTextAtSize(t, 7), y: 29, size: 7, font: sans, color: GREY });
     if (d.test) for (const y of [996, 12]) pg.drawText('TEST, not for a real client', { x: 250, y, size: 9, font: bold, color: RED });
   };
@@ -210,6 +223,13 @@ function openings(d) {
   if (d.a8 === 'Yes') f.push('Policies elsewhere: offer to look at the whole picture together');
   return f;
 }
+/* What the foot of the form still needs, for the agent. */
+function docu(d) {
+  const k = d.known;
+  return '*For DocuSign:*\n' + (!k ? "The bottom has your client's name, the policy number, your name and your agent number. We couldn't match that name and policy number to your client list just now, so please add the address and phone."
+    : d.a9 === 'No' ? 'The bottom is filled in for you. Your client said the name or address needs correcting, so the address is left for you to add.' : "The bottom is filled in for you, with your client's address and phone from our records, your name and your agent number.")
+    + '\nStill blank: your comments, the signatures and the signing dates.';
+}
 const NEXT = '*Your next step:* check the form, prepare it in DocuSign and send it to your client to sign.';
 /* One question to begin the meeting with, from what the client said matters most. */
 const START = [[/^Protect/, 'If your income stopped tomorrow, how long would your family be all right?'], [/^Health/, 'If you had a serious illness, what would you want taken care of first?'], [/^Children/, 'What would you like in place for your children by the time they finish school?'],
@@ -261,6 +281,7 @@ async function sweep(store, now) {
     const { blobs } = await store.list({ prefix: 'f/' });
     for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'e/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
+    for (const b of (await store.list({ prefix: 'n/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
     for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
   } catch (e) {}
@@ -283,6 +304,28 @@ async function greet(store, who, a, now) {
     await go.send([{ pick, name: 'Your-agent.png', type: 'image' }], '');
   } catch (e) { console.error('service-form photo', e && e.name); }
 }
+
+/* THE CLIENT'S ADDRESS AND PHONE. They are in the branch's own list, which this site never reads. The branch's Service script does: it
+   is told a random one-time name, collects the question from factfind360.com as the sender does, and answers only when the policy is
+   served by that agent and the name matches. No answer in time, or no match, leaves those lines blank. An answer is kept for the few
+   minutes between the preview and the form, so both show the same, then deleted. */
+const BOOK = 'https://script.google.com/macros/s/AKfycbxyyMDTSrkJsA1uy5l_iXrNfvjc6XIZ2Eyb-qH03Rm1eBpVoi3WgRtt603brdlFavhz-w/exec', BOOK_MS = 3800, KNOWN_MS = 30 * 60000;
+async function known(store, id, d, now) {
+  const no = (d.on || {}).no, pols = String(d.pol || '').toUpperCase().match(/[A-Z]{0,4}\d[A-Z0-9-]{4,19}/g);
+  if (!no || !pols) return null;
+  const at = 'n/' + sha([id, d.pol, d.name].join('|')).toString('hex').slice(0, 48), had = await store.get(at, { type: 'json' });
+  if (had && had.until > now) return had.k;
+  const ref = token(); let j = null;
+  await store.setJSON('e/' + ref, { until: now + ERRAND_MS, look: { no, pols: pols.slice(0, 6), name: d.name } });
+  try { j = await (await fetch(BOOK, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'svcform.look', ref }), signal: AbortSignal.timeout(BOOK_MS) })).json(); } catch (e) { console.error('service-form look-up', e && e.name); }
+  await store.delete('e/' + ref);
+  if (!j || j.ok !== true || !j.found) return null;
+  const k = {}; for (const f of ['a1', 'a2', 'city', 'cell', 'home', 'work']) k[f] = clean(j[f]).slice(0, 80);
+  await store.setJSON(at, { until: now + KNOWN_MS, k });
+  return k;
+}
+/* Whose form it is, by their number on HELP 868. */
+const agentOf = id => { const a = A.agent(id); return { name: a.name, no: M.agentNumber(a.name) }; };
 
 async function act(d, key, store, base, now) {
   if (d.do === 'again') {
@@ -336,6 +379,7 @@ async function act(d, key, store, base, now) {
   if (d.do === 'make' && d.stage === 'preview') {
     const go = await call(store, d.agent, now);
     try {
+      if (!alone(d)) { d.on = agentOf(d.agent); d.known = await known(store, d.agent, d, now); }   // a client answering alone is never shown an address
       const bytes = await questionnaire(d, unseal(T.sq, key), now, alone(d));
       const r = await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
       return alone(d) ? { ...r, say: r.state === 'ok' ? 'This is your form, filled in for you.' : recap(d) } : r;
@@ -394,17 +438,18 @@ async function errand(store, t, now, hold = HOLD_ERRAND_MS) {
   while ((e = await store.get('e/' + t, { type: 'json' })) && e.wait) { if (Date.now() > end) { e = null; break; } await wait(LOOK_MS); }
   if (!e) { return { ok: false }; }
   await store.delete('e/' + t);
-  return e.until > now ? { ok: true, agent: e.agent, files: e.files, text: e.text } : { ok: false };
+  return e.until > now ? e.look ? { ok: true, look: e.look } : { ok: true, agent: e.agent, files: e.files, text: e.text } : { ok: false };
 }
 
 /* Fills the form, has it sent to the agent's chat, and only then ends a client's code. */
 async function finish(d, blank, store, now, link) {
   const to = link ? link.c.agent : d.agent || '', go = await call(store, to, now);
+  if (!front(d)) { d.on = agentOf(to); d.known = await known(store, to, d, now); }
   let bytes; try { bytes = await questionnaire(d, blank, now, !!link || front(d)); } catch (e) { await go.stop(); throw e; }
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
-  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f), look1: short(f), agent: link ? link.c.agent : '', told: '', say: closing(front(d)) };
+  const out = { state: 'ok', pick, client: safe(d.name), look: lines(f) + (link || front(d) ? '' : '\n\n' + docu(d)), look1: short(f), agent: link ? link.c.agent : '', told: '', say: closing(front(d)) };
   if (to) {
-    const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, ' + polOf(d) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + NEXT
+    const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, ' + polOf(d) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + docu(d) + '\n\n' + NEXT
       : front(d) ? '📋 *A new service questionnaire, from the branch WhatsApp*\n\n*' + out.client + '*, ' + polOf(d) + (d.phone ? ', WhatsApp ' + safe(d.phone) : '') + ', has finished it. The filled form is above.\n\n' + (named(d) ? 'They say their agent is *' + named(d) + '*.' : 'They have no agent, or are not sure who it is.') + '\n\n' + brief(d) + '\n\n*Your next step:* choose their agent and pass this on. That agent prepares the form in DocuSign.' : '';
     if (await go.send([{ pick, name: 'Service-Questionnaire.pdf', type: 'file' }], words)) out.told = 'file';
     else if (link && link.c.hook) out.told = await tell(link.c.hook, { agent: to, client: out.client.slice(0, 120), pol: safe(d.pol).slice(0, 160), pick, kind: 'Service questionnaire', look: out.look, look1: out.look1 }) ? 'yes' : 'no';
@@ -514,4 +559,4 @@ q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web pa
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { call, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
+exports.internals = { known, agentOf, questionnaire, docu, unseal, call, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
