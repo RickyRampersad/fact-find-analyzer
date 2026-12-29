@@ -446,6 +446,7 @@ exports.handler = async function (event) {
   const preview = /^deploy-preview-\d+--[a-z0-9-]+\.netlify\.app$/.test(host);
   if (method === 'GET' && what === 'check') return plain(200, 'service-form ready' + (preview ? '; store ' + Object.keys(JSON.parse(Buffer.from(event.blobs || 'e30=', 'base64').toString('utf8'))).join(',') : ''));
   if (method === 'GET' && what === 'try' && preview) return { statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8' }, body: TRY };
+  if (method === 'GET' && what === 'look' && preview) return html(PAGE.form(false, { name: 'Jane Test Agent', photo: '' }));   // the client's page to look at, on a test build only: it opens nothing and sends nothing
   let store;
   try { store = open(event, h, preview ? 'service-form-preview' : 'service-form'); } catch (e) { return plain(503, ''); }
 
