@@ -22,7 +22,7 @@ const AGENTS = { 'ricky rampersad': 'A00427', 'narissa mohammed': 'A01066', 'pre
   'varun seegolam': 'A10428', 'anthony simmons': 'A10934', 'darryl manick': 'A11238', 'tricia baksh': 'A11801', 'malcolm sooknanan': 'A12001', 'chris badaloo': 'A12173', 'fawwaz mohamed': 'A12397',
   'stephanie rajkumar': 'A12408', 'john boodhoo': 'A12530', 'jamil khan': 'A12663', 'crystal fraser': 'A13063', 'alyssa joseph': 'A13088', 'naila samuel': 'A13617', 'daniel bhagwandas': 'A13682',
   'felicia rampersad': 'A13710', 'rajiv soodoo': 'A14158' };
-const agentNumber = n => AGENTS[String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()] || '';
+const agentNumber = n => AGENTS[String(n || '').toLowerCase().replace(/[\s-]+/g, ' ').trim()] || '';
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 /* Day first, the way the form asks for it. Anything unclear is asked again, never guessed. */
