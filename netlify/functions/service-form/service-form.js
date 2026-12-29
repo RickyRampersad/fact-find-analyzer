@@ -43,7 +43,7 @@ const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noind
 const PICK_MS = 10 * 60000, TAKEN_MS = 60000, TAKES = 5, AFTER_MS = 15 * 60000, HOLD_MS = 24 * 3600000, LINK_DAYS = 14, KEEP_ENDED_DAYS = 30;
 const DAY = 86400000, ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';       // no 0/O, 1/I/L
 const INK = rgb(0.06, 0.16, 0.42), RED = rgb(0.75, 0.05, 0.05), GREY = rgb(0.35, 0.35, 0.35);
-const FIELDS = ['do', 'test', 'kind', 'stage', 'agent', 'who', 'hook', 'pick', 'spec', 'phone', 'm1', 'm2', 'm3', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'have', 'n', 'ta', 'tb', 'rsn', 'adq', 'dcq', 'text', 'way', 'pol', 'name', 'req', 'note', 'aname', 'ano', 'dob', 'maiden', 'rother', 'app', 'tother', 'doctor'];
+const FIELDS = ['do', 'test', 'kind', 'stage', 'agent', 'who', 'hook', 'pick', 'spec', 'phone', 'm1', 'w1', 'w2', 'm3', 'p1', 'p2', 'p3', 'q_nt', 'f2', 'f5', ...Array.from({ length: 20 }, (_, i) => 'a' + (i + 1)), 'have', 'n', 'ta', 'tb', 'rsn', 'adq', 'dcq', 'text', 'way', 'pol', 'name', 'req', 'note', 'aname', 'ano', 'dob', 'maiden', 'rother', 'app', 'tother', 'doctor'];
 
 const json = o => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(o) });
 const plain = (code, t) => ({ statusCode: code, headers: { ...HEAD, 'Content-Type': 'text/plain; charset=utf-8' }, body: t });
@@ -126,7 +126,7 @@ async function questionnaire(d, blank, now, own) {
     else if (v === 'Not sure') p.put(502.5 - p.wide(v, 7) / 2, y + 3, v, 7);
     if (note[q] && !p.fit(LEFT[q - 1] + 2, y + 9.6, note[q], 9, 425.5 - LEFT[q - 1] - 2)) more.push(['Question ' + q, note[q]]);
   }
-  for (const [k, t] of [['m1', 'What matters most to me right now'], ['m2', 'What I would like from our meeting'], ['m3', 'The best time to reach me']]) if (d[k]) more.push([t, d[k]]);
+  for (const [k, t] of [['m1', 'What is on my mind most today'], ['m3', 'The best time to reach me']]) if (d[k]) more.push([t, d[k]]);
   if (/^Yes/.test(d.q_nt || '') && d.note) { more.push(['Added by the client', d.note]); if (d.a20 === 'Yes') p.put(149, 595, 'See addendum', 8); }
   bottom(p, d);
   const how = own ? 'Answered by the client' : 'Answered by the client with the agent on WhatsApp';
@@ -205,17 +205,42 @@ function short(f) {
 }
 /* A client answering alone comes from an agent's link, or from the branch's own WhatsApp with no agent ("busy-front", and the agent's name if they gave one). */
 const front = d => /^busy-front/.test(d.way || ''), alone = d => /^busy-(front|client)/.test(d.way || '');
-const named = d => safe((d.way || '').replace(/^busy-front:?\s*/, '')).slice(0, 60);
+const named = d => safe(d.said || '').slice(0, 60);
 /* Someone with no policy yet skips questions 1 to 12, which are about policies. */
 const newcomer = d => PAGE.NONE.test(d.pol || ''), polOf = d => newcomer(d) ? 'no policy with us yet' : 'policy ' + safe(d.pol);
+/* HOW THEY PAY. Not on Guardian Life's form: asked by the branch, so a client who pays by hand hears about the easier ways. Ricky Rampersad,
+   29 Dec 2026: "are they aware that we accept credit card payments and they can pay recurring online". Someone whose payment already goes by
+   itself, or who already uses a card, is not offered it. For the agent's note only, never on the form. */
+const BYHAND = PAGE.BYHAND, PORTAL = PAGE.PORTAL;
+function pays(d) {
+  if (!d.p1) return '';
+  const hand = BYHAND.includes(d.p1), out = ['Today: *' + safe(d.p1) + '*'];
+  if (hand && d.p2 && !/happy/i.test(d.p2)) {
+    const help = /help/.test(d.p3 || '');
+    out.push(help ? 'They asked for *your help* to pay by card or set up automatic payment' : 'They asked about paying by card or automatic payment, and we sent them to myGGonline');
+    out.push('Your follow-up: ' + (help ? 'sit with them while they set it up. They type their own card details, never you' : 'ask if it worked, and offer to sit with them') + '. Check first that their policy can take automatic payment');
+    out.push('Ask: *"Which date each month would suit you best?"*');
+  } else if (hand) out.push(d.p1 === 'Not sure' ? 'Your follow-up: check how this policy is being paid, so it does not fall behind' : 'They are happy as they are, so leave it there');
+  else out.push('Nothing to change here');
+  return '*How they pay*\n' + out.map(x => '• ' + x).join('\n');
+}
+/* WhatsApp asks "yes, and what?" in one tap: "Yes, a claim" is Yes to question 5, about a claim. */
+const ABOUT = { a2: ['f2', PAGE.Q[1].f.o], a5: ['f5', PAGE.Q[4].f.o] };
+function split(d) {
+  for (const [q, [f, all]] of Object.entries(ABOUT)) {
+    const m = /^Yes, (?:my |an? )?(.+)$/.exec(d[q] || ''); if (!m) continue;
+    d[q] = 'Yes'; d[f] = all.find(o => o.toLowerCase().replace(/^(my|an?) /, '').startsWith(m[1].toLowerCase())) || 'Something else';
+  }
+  if (d.p1 && !BYHAND.includes(d.p1)) d.p2 = d.p3 = ''; if (/happy/i.test(d.p2 || '')) d.p3 = '';
+}
 /* Openings the answers point to, beyond the concerns above them. For the agent only: they never go on the form or to the client. */
 function openings(d) {
   const f = [], y = k => d[k] === 'Yes', n = k => d[k] === 'No' || d[k] === 'Not sure';
   if (newcomer(d)) f.push('First policy: they have none with us yet, so begin with a full fact find');
-  if (d.m1 === 'Protect my family') f.push('Family protection: they named it as what matters most');
-  if (d.m1 === 'Health costs') f.push('Health cover: they named it as what matters most');
-  if (/^Children/.test(d.m1 || '')) f.push('Education plan: they named their children\'s future');
-  if (d.m1 === 'My retirement') f.push('Retirement plan: they named it as what matters most');
+  if (d.m1 === 'Protect my family') f.push('Family protection: it is on their mind today');
+  if (d.m1 === 'Health costs') f.push('Health cover: it is on their mind today');
+  if (/^Children/.test(d.m1 || '')) f.push('Education plan: their children\'s future is on their mind today');
+  if (d.m1 === 'My retirement') f.push('Retirement plan: it is on their mind today');
   if (n('a15')) f.push('Income protection: no plan yet if they could not work');
   if (y('a16')) f.push('Mortgage protection: they own their home, so ask if it is covered');
   if (n('a14')) f.push('Life and health cover: no group plan at work, or not sure');
@@ -231,14 +256,43 @@ function docu(d) {
     + '\nStill blank: your comments, the signatures and the signing dates.';
 }
 const NEXT = '*Your next step:* check the form, prepare it in DocuSign and send it to your client to sign.';
-/* One question to begin the meeting with, from what the client said matters most. */
-const START = [[/^Protect/, 'If your income stopped tomorrow, how long would your family be all right?'], [/^Health/, 'If you had a serious illness, what would you want taken care of first?'], [/^Children/, 'What would you like in place for your children by the time they finish school?'],
-  [/^My ret/, 'What would you like life to look like when you stop working?'], [/^Easier/, 'Which date and way of paying would make this easy for you?'], [/^A problem/, 'Tell me what happened, from the start. What would put it right for you?'], [/^Something/, 'You said something else matters most. Tell me about it.']];
+/* THE COACHING NOTE. For the agent, with the finished form, when the client answered alone. Built only from that client's own answers:
+   what they told us, what it tells the agent, where to focus, what to ask and where it can lead. The first ones that fit are used, the
+   client's own problem ahead of everything, because nobody buys from someone who has not put a wrong thing right. It never goes on the
+   form or to the client. Ricky Rampersad, 29 Dec 2026: "what the focus should be on, guiding the agents and coaching them". */
+const no = (d, k) => d[k] === 'No' || d[k] === 'Not sure';
+const COACH = [
+  [d => d.a5 === 'Yes' || d.m1 === 'A problem to fix', 'Something was not sorted out for me.', 'Trust comes first. Put this right before you talk about anything else.', 'fix it, then tell them the day it was done.', ['Tell me what happened, from the start.', 'What would put it right for you?'], 'a problem handled well is the best reason to review everything else.'],
+  [d => newcomer(d), 'I have no policy with Guardian Life yet.', 'They came to you. They are already thinking about it.', 'a full fact find, before any product.', ['What made you reach out to us now?', 'Who depends on you today?'], 'their first plan, built around the people they named.'],
+  [d => d.a12 && no(d, 'a12'), "My beneficiary doesn't know where my policies are.", 'Their family could struggle to claim when they need the money most.', 'a short talk with the client and the beneficiary together.', ['If something happened tomorrow, who would your family call first?', 'How many months could they manage on what is in place now?'], 'check the beneficiary, review the cover, and meet the next client in the family.'],
+  [d => d.a11 && no(d, 'a11'), 'My beneficiary may not be right.', 'The money could go to the wrong person, or be held up.', 'the change of beneficiary form, done with them.', ['Who would you want this money to reach?', 'What would you want it to do for them?'], 'their answer tells you how much cover they really need.'],
+  [d => no(d, 'a15'), 'I have not planned for my income if I could not work.', 'One illness or accident could stop everything else they are paying for.', 'income protection and critical illness cover.', ['If you could not work for six months, what would you pay first?', 'Where would that money come from?'], 'show the monthly gap in dollars, then the plan that fills it.'],
+  [d => d.m1 === 'Protect my family', 'Protecting my family is what I think about most.', 'They have told you why they would buy. Stay with that.', 'whether the cover they have matches the people who depend on them.', ['If your income stopped tomorrow, how long would your family be all right?', 'What would you never want them to have to give up?'], 'life cover sized to those answers.'],
+  [d => d.m1 === 'Health costs', 'Health costs are what I think about most.', 'Illness, and what it costs, is already on their mind.', 'health and critical illness cover.', ['If you had a serious illness, what would you want taken care of first?', 'What would treatment abroad do to your savings?'], 'individual health cover, with critical illness beside it.'],
+  [d => /^Children/.test(d.m1 || ''), "My children's future is what I think about most.", 'There is a date attached to this, so waiting costs them.', 'an education plan, and cover so it is finished whatever happens.', ['What would you like in place for them by the time they finish school?', 'If you were not here, who would finish paying for it?'], 'an education plan with the parent protected.'],
+  [d => d.m1 === 'My retirement', 'My retirement is what I think about most.', 'They are looking ahead, so talk about income and not about products.', 'the gap between what they will need each month and what they will have.', ['What would you like life to look like when you stop working?', 'What will be paying you every month by then?'], 'a pension or annuity plan started now, while time helps.'],
+  [d => d.m1 === 'Easier premiums' || d.a4 === 'No', 'My policies, or how I pay, are not right for me.', 'This policy could lapse if nobody listens.', 'keep the cover, and change the date or the way they pay.', ['Which date and way of paying would make this easy for you?', 'What would your family lose if this policy stopped?'], 'once paying is easy, review what the policy covers.'],
+  [d => d.a13 && no(d, 'a13'), 'I do not have a current Will.', 'Their family could wait a long time for what is theirs.', 'how a policy with a named beneficiary pays without waiting for a Will.', ['Who would look after things for your family if you were not here?', 'Would they have money to use while they wait?'], 'life cover that gives the family money to use sooner.'],
+  [d => d.a16 === 'Yes', 'I own my home.', 'It is often the biggest thing a family has to protect, and the biggest debt.', 'mortgage protection.', ['If you were not here, could your family stay in the home?', 'Is the mortgage covered if you are sick, or only if you pass away?'], 'cover that matches the balance on the mortgage.'],
+  [d => d.a14 === 'Yes', 'I have a group plan at work.', 'That cover usually ends when the job does.', 'what is theirs to keep, whoever they work for.', ['What happens to this cover if you change jobs or retire?', 'How much of it would reach your family?'], 'personal cover beside the group plan.'],
+  [d => d.a17 === 'Longer, or never', 'My plan has not been reviewed for a long time.', 'Their life has changed and their cover has not.', 'a full review of every policy.', ['What has changed for you since you took these policies?', 'Which of those changes is not covered yet?'], 'the review itself shows what is missing.'],
+  [d => d.a18 === 'Yes', 'There is a friend or relative you could help.', 'They trust you enough to share a name.', 'thank them, then ask for one introduction.', ['Who came to mind when you answered that?', 'What would you like me to help them with?'], 'one warm introduction before you leave the meeting.'],
+];
+/* The first words of the meeting: why this client bought, in their own reason, and whether they feel it has helped. */
+const BOUGHT = { 'Protect my family': 'to protect your family', 'To save or invest': 'to save for the future', 'For my retirement': 'for your retirement', 'For my children': 'for your children', 'My home or loan': 'to protect your home or loan', 'For health costs': 'to be ready for health costs' };
+function opener(d) {
+  if (!d.w1) return '';
+  const why = BOUGHT[d.w1], good = /^(Peace|It paid|My savings|Used for)/.test(d.w2 || '');
+  const ask = why ? '*"You told us you bought your policy ' + why + '. Does it still do that the way you want?"*' : '*"Let me show you, in plain words, what your policy does for you today. Then you tell me what is missing."*';
+  return ask + (d.w2 ? '\n' + (good ? 'They already feel its value, so build on that.' : 'They may not see its value yet. Explain what they have before you offer anything new.') : '');
+}
 /* What the agent reads before the meeting. */
 function brief(d) {
-  const w = [['m1', 'What matters most to them'], ['m2', 'What they want from the meeting'], ['m3', 'Best time to reach them']].filter(([k]) => d[k]).map(([k, t]) => '• ' + t + ': *' + safe(d[k]) + '*').join('\n');
-  const ask = START.find(([re]) => re.test(d.m1 || ''));
-  return (w ? '*Before you meet:*\n' + w + '\n\n' : '') + '*Their concerns, to look at first:*\n' + lines(flags(d)) + (openings(d).length ? '\n\n*Opportunities to talk about:*\n' + lines(openings(d)) : '') + (ask ? '\n\n*A good question to start with:*\n_' + ask[1] + '_' : '');
+  const w = [['m1', 'On their mind today'], ['w1', 'Why they bought their policy'], ['w2', 'How it has helped them'], ['m3', 'Best time to reach them']].filter(([k]) => d[k]).map(([k, t]) => '• ' + t + ': *' + safe(d[k]) + '*').join('\n');
+  const c = COACH.filter(([fits]) => fits(d)).slice(0, 2);
+  return (w ? '*Before you meet*\n' + w + '\n\n' : '') + (opener(d) ? '*Open with this*\n' + opener(d) + '\n\n' : '')
+    + c.map(([, said, tells, focus, [a, b], opens], i) => '*' + (i ? 'Then talk about this' : 'Start here') + '*\n' + 'They told us: _"' + said + '"_\nWhat it tells you: ' + tells + '\nYour focus: ' + focus + '\nAsk: *"' + a + '"*\nThen ask: *"' + b + '"*\nWhere it can lead: ' + opens).join('\n\n')
+    + (c.length ? '\n\n' : '') + (pays(d) ? pays(d) + '\n\n' : '') + '*Also on the form*\n' + lines(flags(d)) + (openings(d).length ? '\n\n*Other openings*\n' + lines(openings(d).slice(0, 4)) : '');
 }
 /* The client's answers in a few lines, for when the picture of the form can't be shown. WhatsApp takes 1,024 characters in a question. */
 function recap(d) {
@@ -282,6 +336,7 @@ async function sweep(store, now) {
     for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'e/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'n/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
+    for (const b of (await store.list({ prefix: 'q/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
     for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
   } catch (e) {}
@@ -292,10 +347,26 @@ async function look(store, d, now) {
   let code = m && m[1];
   if (d.do === 'done' && !code && /^\d{3,20}$/.test(d.who || '')) { const p = await store.get('p/' + d.who, { type: 'json' }); code = p && p.code; }   // the code this person opened last
   const c = code ? await store.get('c/' + code, { type: 'json' }) : null;
-  const state = !c ? 'unknown' : c.used ? 'used' : c.until < now ? 'ended' : !d.who ? 'unknown' : c.agent === d.who && !c.test ? 'own' : c.who && c.who !== d.who ? 'other' : 'ok';
+  const state = !c ? 'unknown' : c.used ? 'used' : c.until < now ? 'ended' : !d.who ? 'unknown' : c.agent === d.who && !c.test ? 'own' : c.who && c.who !== 'web' && c.who !== d.who ? 'other' : 'ok';
   return { code, c, state };
 }
 
+/* The agent sends the client's name and policy number once, in one message, when making the link. The client is never asked for them. */
+function told(t) {
+  t = String(t || ''); const none = /\b(none yet|no policy)\b/i.test(t), pols = t.match(/\b[A-Za-z]{0,4}\d[A-Za-z0-9-]{4,19}\b/g) || [];
+  let n = t; for (const p of pols) n = n.replace(p, ' ');
+  n = n.replace(/\b(none yet|no policy( yet)?|full name|client'?s?|name|policy|policies|numbers?|nos?\.?|and|is)\b(?!')/gi, ' ').replace(/[^A-Za-z\u00C0-\u00FF'. -]/g, ' ').split(/\s+/).filter(w => /[A-Za-z\u00C0-\u00FF]/.test(w)).join(' ').replace(/^[ .'-]+|[ '-]+$/g, '').trim();
+  return n.length > 4 && / /.test(n) && (pols.length || none) ? { name: n.slice(0, 120), pol: pols.length ? pols.slice(0, 6).join(', ').toUpperCase() : 'None yet' } : null;
+}
+/* The practice client. Anything made with this policy number is marked TEST and may be opened by the agent who made it. */
+const PRACTICE = '1000000001', practice = pol => String(pol || '').trim() === PRACTICE;
+/* THE SWITCH for real clients. Until Ricky Rampersad has seen the made-up run, a link can be made for the practice client only. */
+const CLIENTS_ON = false;
+const SOON = 'Sending it to your client opens very soon. For now, please go through it together with your client, right here on WhatsApp.';
+const NOLINK = 'We could not make the link just now. Please try again in a few minutes, or go through it together with your client here.';
+const first = n => safe(n).split(' ')[0].slice(0, 30), ending = pol => PAGE.NONE.test(pol) ? 'no policy with us yet' : 'policy ending *' + safe(pol).split(/[, ]+/)[0].slice(-4) + '*';
+/* What the agent forwards. It reads as the agent's own words, and the address holds nothing but the one-time code. */
+const forward = (d, who, code) => { const a = first(A.agent(d.agent).name), none = PAGE.NONE.test(who.pol); return 'Hi ' + first(who.name) + ", it's " + (a ? a + ' from' : 'your agent at') + ' the Ricky Rampersad Branch. Before we meet, could you answer a few easy questions about ' + (none ? 'what matters to you' : 'your policies') + "? You tap the answers on your phone, and you can stop and finish later. I'll go through them before I call, so our time is all about you.\n\nhttps://rickyrampersadbranch.com/service/?c=" + code; };
 const YOURS = 'Your agent';
 /* The agent's photo, into the client's chat, ahead of the greeting. */
 async function greet(store, who, a, now) {
@@ -337,31 +408,47 @@ async function act(d, key, store, base, now) {
     return { state: 'ok', pick: d.pick };
   }
   if (d.do === 'link') {
-    if (!/^\d{3,20}$/.test(d.agent || '')) return { state: 'error' };
+    if (!/^\d{3,20}$/.test(d.agent || '')) return { state: 'error', say: NOLINK };
+    const who = told(d.text); if (!who) return { state: 'again', say: '' };
+    if (practice(who.pol)) d.test = '1'; else if (!CLIENTS_ON) return { state: 'soon', say: SOON };
     const code = pick(6);                                                         // one in 887 million, so no look-up first
     const until = now + LINK_DAYS * DAY;
-    await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test });
+    await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test, name: who.name, pol: who.pol });
+    await store.set('t/sq', unseal(T.sq, key), { metadata: {} });                  // the page has no key, so the blank waits in the private store
     await sweep(store, now);
-    return { state: 'ok', code: 'SQ-' + code, until: day(until, { day: 'numeric', month: 'long' }) };
+    return { state: 'ok', code: 'SQ-' + code, until: day(until, { day: 'numeric', month: 'long' }), msg: forward(d, who, code),
+      say: 'The message above is ready to forward to *' + safe(who.name) + '*, ' + polOf(who) + '. Please check first that they are happy to get it.\n\nThe link is for this client only. It works once and ends on ' + day(until, { day: 'numeric', month: 'long' }) + '. When they finish, the filled form comes to you here, with notes to help you prepare.' };
   }
   if (d.do === 'open') {
     const { code, c, state } = await look(store, d, now);
-    if (state !== 'ok') return { state, web: '', agent: YOURS };
+    if (state !== 'ok') return { state, web: '', agent: YOURS, way: 'busy-client', hi: '' };
     const mine = A.agent(c.agent), face = mine.photo ? greet(store, d.who, mine, now) : null;
     const web = c.web || token();
     await store.setJSON('c/' + code, { ...c, who: d.who, web, hook: HOOK.test(d.hook || '') ? d.hook : c.hook });
     if (/^\d{3,20}$/.test(d.who)) await store.setJSON('p/' + d.who, { code });
     if (!c.web) { await store.setJSON('w/' + web, { code }); await store.set('t/sq', unseal(T.sq, key), { metadata: {} }); }   // the page has no key, so the blank waits in the private store
     await face;                                                                   // a photo that can't be sent never holds the client up
-    return { state, web: base + '/service-form/w/' + web, agent: mine.name || YOURS };
+    return { state, web: base + '/service-form/w/' + web, agent: mine.name || YOURS, way: PAGE.NONE.test(c.pol) ? 'busy-client-none' : 'busy-client', hi: first(c.name), mine: 'We have you as *' + safe(c.name) + '*, ' + ending(c.pol) + '.' };
+  }
+  if (d.do === 'front') {                                                         // a client with no link gave their name and policy number. Kept for this person only, until they finish
+    if (!/^\d{3,20}$/.test(d.who || '') || !d.name || !d.pol) return { state: 'error', way: 'busy-front' };
+    await store.setJSON('q/' + d.who, { name: d.name, pol: d.pol, nm: clean(d.aname).slice(0, 60), until: now + LINK_DAYS * DAY });
+    return { state: 'ok', way: PAGE.NONE.test(d.pol) ? 'busy-front-none' : 'busy-front' };
   }
   if (d.do === 'who') { const no = M.agentNumber(d.aname); return { state: no ? 'ok' : 'ask', no }; }
   if (d.do === 'date') { const t = M.date(d.dob || d.app, now); return { state: t ? 'ok' : 'again' }; }
   if (d.do === 'tests') return M.tests(d);
   if (d.do !== 'make' && d.do !== 'done') return { state: 'error' };
-  if (!d.name || !d.pol) return { state: 'error' };
   let link = null;
-  if (d.do === 'done' && !front(d)) { link = await look(store, d, now); if (link.state !== 'ok') return { state: link.state }; d.test = link.c.test || d.test; }
+  if (alone(d) || d.do === 'done') {                                              // answering alone: their name and policy number were given once, before the questions
+    d.do2 = d.do; d.do = 'done'; if (!front(d)) link = await look(store, d, now); d.do = d.do2; delete d.do2;
+    if (link && link.state !== 'ok') return { state: link.state, say: '' };
+    const k = link ? link.c : await store.get('q/' + d.who, { type: 'json' });
+    if (k && k.name) { d.name = k.name; d.pol = k.pol; d.said = k.nm || ''; }
+    if ((link && link.c.test) || practice(d.pol)) d.test = '1';
+    split(d);
+  }
+  if (!d.name || !d.pol) return { state: 'error' };
   if (d.do === 'make' && d.kind === 'pmar') {
     const go = await call(store, d.agent, now);
     try {
@@ -384,7 +471,7 @@ async function act(d, key, store, base, now) {
       if (!alone(d)) { d.on = agentOf(d.agent); const t0 = Date.now(); d.known = await known(store, d.agent, d, now); console.log('service-form look-up ' + (d.known ? 'found' : 'none') + ' ' + (Date.now() - t0) + ' ms'); }   // a client answering alone is never shown an address
       const bytes = await questionnaire(d, unseal(T.sq, key), now, alone(d));
       const r = await show(store, d, bytes, (await PDFDocument.load(bytes)).getPageCount() > 1 ? [0, 1] : [0], now, go);
-      return alone(d) ? { ...r, say: r.state === 'ok' ? 'This is your form, filled in for you.' : recap(d) } : r;
+      return alone(d) ? { ...r, say: r.state === 'ok' ? first(d.name) + ', this is your form, filled in for you.' : recap(d) } : r;
     } catch (e) { await go.stop(); if (alone(d)) return { state: 'error', say: recap(d) }; throw e; }
   }
   return finish(d, unseal(T.sq, key), store, now, link);
@@ -458,7 +545,8 @@ async function finish(d, blank, store, now, link) {
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
     else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
   }
-  if (link) await store.setJSON('c/' + link.code, { ...link.c, who: d.who, used: now });
+  if (link) await store.setJSON('c/' + link.code, { agent: link.c.agent, until: link.c.until, test: link.c.test, web: link.c.web, who: d.who, used: now });   // their name and policy number go once it is finished
+  if (front(d)) await store.delete('q/' + d.who);
   await sweep(store, now);
   return out;
 }
@@ -472,18 +560,20 @@ const ENDED = 'This link has ended. Please ask your agent for a new one.';
 async function web(method, t, body, store, now) {
   const w = /^[a-f0-9]{48}$/.test(t) ? await store.get('w/' + t, { type: 'json' }) : null, c = w ? await store.get('c/' + w.code, { type: 'json' }) : null;
   const good = c && c.web === t && !c.used && c.until > now;
-  if (method !== 'POST') return html(good ? PAGE.form(c.test, A.agent(c.agent)) : PAGE.closed(ENDED));
+  if (method !== 'POST') return html(good ? PAGE.form(c.test, A.agent(c.agent), c.name ? { hi: first(c.name), name: safe(c.name), end: PAGE.NONE.test(c.pol) ? '' : safe(c.pol).split(/[, ]+/)[0].slice(-4), none: PAGE.NONE.test(c.pol) } : null) : PAGE.closed(ENDED));
   if (!good) return json({ state: c && c.used ? 'used' : 'ended' });
   let j; try { j = JSON.parse(body); } catch (e) { return json({ state: 'error' }); }
-  const d = { name: clean(j.name).slice(0, 120), pol: clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
+  const d = { name: c.name || clean(j.name).slice(0, 120), pol: c.pol || clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
   if (!d.name || !d.pol) return json({ state: 'error' });
   for (let i = 0; i < 20; i++) {                                                   // only answers the page offers
     const q = PAGE.Q[i], v = j['a' + (i + 1)]; if (i < 12 && newcomer(d)) continue; if (!q.o.includes(v)) return json({ state: 'error' }); d['a' + (i + 1)] = v;
     if (q.f && v === 'Yes') { if (!q.f.o.includes(j[q.f.k])) return json({ state: 'error' }); d[q.f.k] = j[q.f.k]; }
   }
-  for (const k of ['m1', 'm2', 'm3']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
+  if (!newcomer(d)) for (const [k, on] of [['p1', true], ['p2', BYHAND.includes(j.p1)], ['p3', BYHAND.includes(j.p1) && !/happy/i.test(j.p2)]]) if (on) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
+  if (!newcomer(d)) for (const k of ['w1', 'w2']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
+  for (const k of ['m1', 'm3']) { if (!PAGE.M[k].o.includes(j[k])) return json({ state: 'error' }); d[k] = j[k]; }
   d.q_nt = d.note ? 'Yes, add a note' : 'Nothing to add';
-  const blank = await store.get('t/sq', { type: 'arrayBuffer' });
+  const blank = await store.get('t/sq', { type: 'arrayBuffer' }); if (!blank) return json({ state: 'error' });
   if (j.stage === 'preview') {                                                     // their own form, to check before they submit. Shown on the page, kept nowhere
     const bytes = await questionnaire(d, Buffer.from(blank), now, true), n = (await PDFDocument.load(bytes)).getPageCount();
     const { picks } = await show(store, d, bytes, n > 1 ? [0, 1] : [0], now), pages = [];
@@ -526,6 +616,15 @@ exports.handler = async function (event) {
   if (raw.length > 20000) return plain(413, '');
   if (what === 'w' && (method === 'GET' || method === 'POST')) {
     try { return await web(method, parts[at + 2] || '', raw, store, now); } catch (e) { console.error('service-form page', e && e.name, e && e.message); return method === 'POST' ? json({ state: 'error' }) : plain(503, 'Please try again in a minute.'); }
+  }
+  if (what === 'go' && method === 'GET') {                                         // the browser way in, from rickyrampersadbranch.com/service
+    try {
+      const { code, c, state } = await look(store, { text: 'SQ-' + (parts[at + 2] || ''), who: 'web' }, now);
+      if (state !== 'ok') return html(PAGE.closed(state === 'other' ? 'You have already started on WhatsApp. Please carry on there, in your chat with us.' : state === 'unknown' ? 'We could not open that link. Please check it with your agent.' : ENDED));
+      const page = c.web || token();
+      if (!c.web) { await store.setJSON('c/' + code, { ...c, who: 'web', web: page }); await store.setJSON('w/' + page, { code }); }
+      return { statusCode: 302, headers: { ...HEAD, Location: '/service-form/w/' + page }, body: '' };
+    } catch (e) { return plain(503, 'Please try again in a minute.'); }
   }
   if (method !== 'POST') return plain(404, 'Not found');
   const key = String(h['x-desk-key'] || '').trim();
