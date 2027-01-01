@@ -433,7 +433,7 @@ async function act(d, key, store, base, now) {
     const until = now + LINK_DAYS * DAY;
     await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test, name: who.name, pol: who.pol });
     await store.set('t/sq', unseal(T.sq, key), { metadata: {} });                  // the page has no key, so the blank waits in the private store
-    await shelf(store, key);
+    await shelf(store, key).catch(e => console.error('service-form shelf', e && e.name));   // never in the way of the form
     await sweep(store, now);
     return { state: 'ok', code: 'SQ-' + code, until: day(until, { day: 'numeric', month: 'long' }), msg: forward(d, who, code),
       say: 'The message above is ready to forward to *' + safe(who.name) + '*, ' + polOf(who) + '. Please check first that they are happy to get it.\n\nThe link is for this client only. It works once and ends on ' + day(until, { day: 'numeric', month: 'long' }) + '. When they finish, the filled form comes to you here, with notes to help you prepare.' };
@@ -634,11 +634,13 @@ async function policy(store, d, now, file, web) {
     if (/ask my agent/i.test(d.text || '') || !s) return { state: 'write', say: 'Please write your question in one message. ' + up(nick(u)) + ' will get it with your policy number.' };
     if (!t) return { state: 'ok', say: 'Please tap the button and choose. To ask something else, choose *Ask my agent*.' };
     await save({ asked: u.asked + 1, read: [...new Set([...(u.read || []), t])] });
-    if (u.asked > MANY) return { state: 'ok', say: s.t[t] + '\n\n_From the sample contract. Your own contract decides._\n\nFor anything more, choose *Ask my agent*.' , last: true };
+    if (u.asked > MANY) { const z = await end(); return { state: z.state, say: '*' + t + '*\n\n' + s.t[t] + '\n\n_From the sample contract. Your own contract decides._\n\n' + z.say }; }   // the desk's step can only go round so many times
     return { state: 'ok', say: '*' + t + '*\n\n' + s.t[t] + '\n\n_From the sample contract. Your own contract decides._\n\n*Anything else?*' };
   }
   const q = safe(d.text || '').slice(0, 900); if (!q) return { state: 'write', say: 'Please write your question in one message.' };   // question
   const ok = await pass(store, u, '💬 *Your client has a question*\n\n*' + safe(u.name) + '*, policy ' + safe(u.pol) + (u.kind && u.kind.name ? ', ' + u.kind.name : '') + ':\n\n_"' + q + '"_\n\n' + (u.read ? 'They have read about: ' + u.read.join(', ').toLowerCase() + '.\n\n' : '') + '*Your next step:* answer them from their own contract.', now, web);
+  await save({ asked: u.asked + 1 });
+  if (!web && u.asked > MANY) { const z = await end(); return { state: ok ? z.state : 'late-end', say: z.say }; }
   return { state: ok ? 'ok' : 'late', say: 'Thank you. ' + (ok ? up(nick(u)) + ' has your question.' : 'We will pass your question to ' + nick(u) + '.') + '\n\n*Anything else?* Tap the button and choose.' };
   async function end() {                                                           // one note to the agent, when there is something to say
     if (!u.told) await save({ told: await pass(store, u, wants(u, !!u.sent), now) });
