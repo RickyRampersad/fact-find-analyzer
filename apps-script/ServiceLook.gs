@@ -10,19 +10,21 @@
  *      factfind360.com, at the one address written below. It works once, for a minute. A name nobody issued collects nothing.
  *   3. It answers only when the policy is served by that agent (the branch manager sees every client of the branch) and the name on
  *      the Branch Portfolio is the same person. Anything else answers "not found", with no reason, so nobody learns whose client it is.
+ *   3b. Asked for the type of policy (31 December 2026), it answers with the plan code and the year of issue only, and only when it is sure who is
+ *      asking: their WhatsApp number is one the branch has for that client, or they gave the year they were born. No address, phone or birth year goes back.
  *   The Branch Portfolio takes too long to open while somebody waits, so the few columns this needs are kept in the script cache,
  *   in 100 small parts, by help868Warm once an hour. Nothing is written anywhere else, and nothing here is logged.
  *
  * TO SWITCH OFF  set ON: false and publish, or go back to the version before. The form then leaves the address and phone blank.
  */
-var SVL = { ON: true, ERRAND: 'https://factfind360.com/service-form/errand/', KEY: 'svl.v1.', TTL: 21600, ALL: ['A427'], PARTS: 100, GID: 403453171, PROOF: 'f20e9d0d3eb33a751b17c00b6093e749028df6862c9629ff5bfe9b434785cfb2',   // the tab "Branch Portfolio"
-  PRACTICE: ['1000000001', ['JANE MARIE TEST DOE', '*', 'LP 1 SAMPLE STREET', 'EXAMPLE GARDENS', 'CHAGUANAS', '868-555-0100', '', '']],   // a made-up client any agent may practise with
-  COLS: { pol: 'POLICY_ID', nm: 'CLIENT_FULL_NAME', ag: 'SERVICING_AGENT_ID', wr: 'WRITING_AGENT_ID', a1: 'ADDRESS_LINE_1', a2: 'ADDRESS_LINE_2', city: 'CITY', cell: 'CELL_PHONE', home: 'HOME_PHONE', work: 'BUSINESS_PHONE' } };
+var SVL = { ON: true, ERRAND: 'https://factfind360.com/service-form/errand/', KEY: 'svl.v2.', TTL: 21600, ALL: ['A427'], PARTS: 100, GID: 403453171, PROOF: 'f20e9d0d3eb33a751b17c00b6093e749028df6862c9629ff5bfe9b434785cfb2',   // the tab "Branch Portfolio"
+  PRACTICE: ['1000000001', ['JANE MARIE TEST DOE', '*', 'LP 1 SAMPLE STREET', 'EXAMPLE GARDENS', 'CHAGUANAS', '868-555-0100', '', '', 'FCT651', '2020', '1985', '']],   // a made-up client any agent may practise with
+  COLS: { pol: 'POLICY_ID', nm: 'CLIENT_FULL_NAME', ag: 'SERVICING_AGENT_ID', wr: 'WRITING_AGENT_ID', a1: 'ADDRESS_LINE_1', a2: 'ADDRESS_LINE_2', city: 'CITY', cell: 'CELL_PHONE', home: 'HOME_PHONE', work: 'BUSINESS_PHONE', plan: 'PLAN_CODE', yr: 'ISSUE_YEAR', dob: 'DATE_OF_BIRTH', cel2: 'CELL_PHONE_2' } };
 
 function svlOut_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function svlLook_(b) {
   try {
-    if (SVL.ON && b && b.look && svlSha_(String(b.proof || '')) === SVL.PROOF) return svlOut_(svlFind_(b.look.no, b.look.pols, b.look.name));
+    if (SVL.ON && b && b.look && svlSha_(String(b.proof || '')) === SVL.PROOF) return svlOut_(svlFind_(b.look.no, b.look.pols, b.look.name, b.look.plan));
     return svlOut_(svlTry_(String(b && b.ref || '')));
   } catch (e) { return svlOut_({ ok: false }); }
 }
@@ -36,18 +38,22 @@ function svlTry_(ref) {
   var res = UrlFetchApp.fetch(SVL.ERRAND + ref, { method: 'post', payload: '', followRedirects: false, muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) return { ok: false };
   var job = JSON.parse(res.getContentText()), q = job && job.ok === true && job.look; if (!q) return { ok: false };
-  return svlFind_(q.no, q.pols, q.name);
+  return svlFind_(q.no, q.pols, q.name, q.plan);
 }
-function svlFind_(agent, pols, name) {
+function svlFind_(agent, pols, name, ask) {
   var no = svlNo_(agent); if (!no || !Array.isArray(pols)) return { ok: false };
   for (var i = 0; i < pols.length && i < 6; i++) {
     var p = svlPol_(pols[i]), part = p && svlRead_(svlPart_(p)), r = part && part[p]; if (!r) continue;
     if (SVL.ALL.indexOf(no) < 0 && r[1] !== no && r[1] !== '*') continue;
     if (!help868SameName_(r[0], name)) continue;
+    if (ask) return svlSure_(r, ask) ? { ok: true, found: true, sure: true, pol: p, plan: r[8], yr: r[9] } : { ok: true, found: true, sure: false };
     return { ok: true, found: true, a1: r[2], a2: r[3], city: r[4], cell: r[5], home: r[6], work: r[7] };
   }
   return { ok: true, found: false };
 }
+/* ask = { phone, born }: the number they are writing from, or the year of birth they gave. */
+function svlTail_(x) { x = String(x || '').replace(/\D/g, ''); return x.length >= 7 ? x.slice(-7) : ''; }
+function svlSure_(r, ask) { var ph = svlTail_(ask.phone); return (!!ph && [r[5], r[6], r[7], r[11]].some(function (x) { return svlTail_(x) === ph; })) || (/^(19|20)\d\d$/.test(String(ask.born || '')) && String(ask.born) === r[10]); }
 function svlRead_(n) {
   var c = CacheService.getScriptCache(), t = c.get(SVL.KEY + n);
   if (t == null && !c.get(SVL.KEY + 'busy')) { svlWarm(); t = c.get(SVL.KEY + n); }
@@ -69,7 +75,7 @@ function svlWarm() {
   for (var j = 0; j < SVL.PARTS; j++) parts.push({});
   v.slice(1).forEach(function (r) {
     var t = function (k) { return ix[k] < 0 ? '' : String(r[ix[k]] == null ? '' : r[ix[k]]).replace(/\s+/g, ' ').trim(); }, p = svlPol_(t('pol')); if (!p) return;
-    n++; parts[svlPart_(p)][p] = [t('nm'), svlNo_(t('ag') || t('wr')), t('a1'), t('a2'), t('city'), t('cell'), t('home'), t('work')];
+    n++; parts[svlPart_(p)][p] = [t('nm'), svlNo_(t('ag') || t('wr')), t('a1'), t('a2'), t('city'), t('cell'), t('home'), t('work'), t('plan'), t('yr'), (/\b(19|20)\d\d\b/.exec(t('dob')) || [''])[0], t('cel2')];
   });
   parts[svlPart_(SVL.PRACTICE[0])][SVL.PRACTICE[0]] = SVL.PRACTICE[1];
   parts.forEach(function (x, i) { put[SVL.KEY + i] = JSON.stringify(x); });

@@ -17,6 +17,9 @@
  *   /w/    the same questions on a web page, for a client who would rather use a browser. It opens only from a code that is
  *          still good, from its own random address, and ends the same way as done.
  *
+ *   update, sample, topic, question   after a client's questionnaire: the type of policy they have, the sample contract for it, plain
+ *          answers taken from that contract (samples.js), and their own questions passed to their agent. See THE CLIENT'S POLICY.
+ *
  * WHAT IT HOLDS
  *   Filled forms, under a random 48-character name. The collecting address works for 10 minutes and closes a minute after the
  *   first collection, because respond.io and WhatsApp may each take the file once (as desk-pdf found for the fact find). In case
@@ -37,6 +40,7 @@ const T = require('./templates.js');
 const PAGE = require('./page.js');
 const M = require('./medical.js');
 const A = require('./agents.js');
+const P = require('./samples.js');
 const picture = require('./preview.js');
 
 const HEAD = { 'Cache-Control': 'no-store, no-transform', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
@@ -339,6 +343,7 @@ async function sweep(store, now) {
     for (const b of blobs || []) { const m = await store.getMetadata(b.key); if (!m || !(m.metadata && m.metadata.gone > now)) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'e/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'n/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
+    for (const b of (await store.list({ prefix: 's/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     for (const b of (await store.list({ prefix: 'q/' })).blobs || []) { const e = await store.get(b.key, { type: 'json' }); if (!e || e.until < now) await store.delete(b.key); }
     const codes = await store.list({ prefix: 'c/' });
     for (const b of codes.blobs || []) { const c = await store.get(b.key, { type: 'json' }); if (!c || c.until + KEEP_ENDED_DAYS * DAY < now) { await store.delete(b.key); if (c && c.web) await store.delete('w/' + c.web); if (c && c.who) await store.delete('p/' + c.who); } }
@@ -368,6 +373,12 @@ const CLIENTS_ON = true;
 const SOON = 'Sending it to your client opens very soon. For now, please go through it together with your client, right here on WhatsApp.';
 const NOLINK = 'We could not make the link just now. Please try again in a few minutes, or go through it together with your client here.';
 const first = n => safe(n).split(' ')[0].slice(0, 30), ending = pol => PAGE.NONE.test(pol) ? 'no policy with us yet' : 'policy ending *' + safe(pol).split(/[, ]+/)[0].slice(-4) + '*';
+/* The same for the sample contracts: put in the private store once, for the clients who use the page. */
+const SHELF = '2026-12-31';
+async function shelf(store, key) {
+  if ((await store.get('t/samples', { type: 'json' }) || {}).v === SHELF) return;
+  const f = require('./samples-files.js'); await Promise.all(Object.keys(f).map(id => store.set('t/s-' + id, unseal(f[id], key), { metadata: {} }))); await store.setJSON('t/samples', { v: SHELF });
+}
 /* What the agent forwards. It reads as the agent's own words, and the address holds nothing but the one-time code. */
 const forward = (d, who, code) => { const a = first(A.agent(d.agent).name), none = PAGE.NONE.test(who.pol); return 'Hi ' + first(who.name) + ", it's " + (a ? a + ' from' : 'your agent at') + ' the Ricky Rampersad Branch. Before we meet, could you answer a few easy questions about ' + (none ? 'what matters to you' : 'your policies') + "? You tap the answers on your phone, and you can stop and finish later. I'll go through them before I call, so our time is all about you.\n\nhttps://rickyrampersadbranch.com/service/?c=" + code; };
 const YOURS = 'Your agent';
@@ -385,16 +396,20 @@ async function greet(store, who, a, now) {
    policy is served by that agent and the name matches. No answer in time, or no match, leaves those lines blank. An answer is kept for the few
    minutes between the preview and the form, so both show the same, then deleted. */
 const BOOK = 'https://script.google.com/macros/s/AKfycbxyyMDTSrkJsA1uy5l_iXrNfvjc6XIZ2Eyb-qH03Rm1eBpVoi3WgRtt603brdlFavhz-w/exec', BOOK_MS = 4700, KNOWN_MS = 30 * 60000;
+async function book(store, q, proof) {
+  const ref = proof ? '' : token(); let j = null;
+  if (ref) await store.setJSON('e/' + ref, { until: Date.now() + ERRAND_MS, look: q });
+  try { j = await (await fetch(BOOK, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(ref ? { action: 'svcform.look', ref } : { action: 'svcform.look', proof, look: q }), signal: AbortSignal.timeout(BOOK_MS) })).json(); } catch (e) { console.error('service-form look-up', e && e.name); }
+  if (ref) await store.delete('e/' + ref);
+  return j && j.ok === true ? j : null;
+}
 async function known(store, id, d, now) {
   const no = (d.on || {}).no, pols = String(d.pol || '').toUpperCase().match(/[A-Z]{0,4}\d[A-Z0-9-]{4,19}/g);
   if (!no || !pols) return null;
   const at = 'n/' + sha([id, d.pol, d.name].join('|')).toString('hex').slice(0, 48), had = await store.get(at, { type: 'json' });
   if (had && had.until > now) return had.k;
-  const q = { no, pols: pols.slice(0, 6), name: d.name }, ref = d.proof ? '' : token(); let j = null;
-  if (ref) await store.setJSON('e/' + ref, { until: now + ERRAND_MS, look: q });
-  try { j = await (await fetch(BOOK, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(ref ? { action: 'svcform.look', ref } : { action: 'svcform.look', proof: d.proof, look: q }), signal: AbortSignal.timeout(BOOK_MS) })).json(); } catch (e) { console.error('service-form look-up', e && e.name); }
-  if (ref) await store.delete('e/' + ref);
-  if (!j || j.ok !== true || !j.found) return null;
+  const j = await book(store, { no, pols: pols.slice(0, 6), name: d.name }, d.proof);
+  if (!j || !j.found) return null;
   const k = {}; for (const f of ['a1', 'a2', 'city', 'cell', 'home', 'work']) k[f] = clean(j[f]).slice(0, 80);
   await store.setJSON(at, { until: now + KNOWN_MS, k });
   return k;
@@ -418,6 +433,7 @@ async function act(d, key, store, base, now) {
     const until = now + LINK_DAYS * DAY;
     await store.setJSON('c/' + code, { agent: d.agent, until, test: !!d.test, name: who.name, pol: who.pol });
     await store.set('t/sq', unseal(T.sq, key), { metadata: {} });                  // the page has no key, so the blank waits in the private store
+    await shelf(store, key);
     await sweep(store, now);
     return { state: 'ok', code: 'SQ-' + code, until: day(until, { day: 'numeric', month: 'long' }), msg: forward(d, who, code),
       say: 'The message above is ready to forward to *' + safe(who.name) + '*, ' + polOf(who) + '. Please check first that they are happy to get it.\n\nThe link is for this client only. It works once and ends on ' + day(until, { day: 'numeric', month: 'long' }) + '. When they finish, the filled form comes to you here, with notes to help you prepare.' };
@@ -441,6 +457,7 @@ async function act(d, key, store, base, now) {
   if (d.do === 'who') { const no = M.agentNumber(d.aname); return { state: no ? 'ok' : 'ask', no }; }
   if (d.do === 'date') { const t = M.date(d.dob || d.app, now); return { state: t ? 'ok' : 'again' }; }
   if (d.do === 'tests') return M.tests(d);
+  if (d.do === 'update' || d.do === 'sample' || d.do === 'topic' || d.do === 'question') return policy(store, d, now, id => unseal(require('./samples-files.js')[id], key));
   if (d.do !== 'make' && d.do !== 'done') return { state: 'error' };
   let link = null;
   if (alone(d) || d.do === 'done') {                                              // answering alone: their name and policy number were given once, before the questions
@@ -477,6 +494,7 @@ async function act(d, key, store, base, now) {
       return alone(d) ? { ...r, say: r.state === 'ok' ? first(d.name) + ', this is your form, filled in for you.' : recap(d) } : r;
     } catch (e) { await go.stop(); if (alone(d)) return { state: 'error', say: recap(d) }; throw e; }
   }
+  if (T.wake) d.wake = unseal(T.wake, key).toString('utf8');
   return finish(d, unseal(T.sq, key), store, now, link);
 }
 
@@ -515,7 +533,7 @@ async function call(store, agent, now, limit = DESK_MS) {
   return {
     stop: () => store.delete(k),
     async send(files, text) {
-      if (!files.length) { await store.delete(k); return false; }
+      if (!files.length && !text) { await store.delete(k); return false; }
       await store.setJSON(k, { agent, files, text: text || '', until: now + ERRAND_MS });
       const r = await answer;
       if (r && typeof r.ok === 'boolean') { await store.delete(k); if (!r.ok) console.error('service-form not sent', String(r.why || '').slice(0, 40)); return r.ok; }
@@ -539,6 +557,8 @@ async function finish(d, blank, store, now, link) {
   if (!front(d)) { d.on = agentOf(to); d.known = await known(store, to, d, now); }
   let bytes; try { bytes = await questionnaire(d, blank, now, !!link || front(d)); } catch (e) { await go.stop(); throw e; }
   const pick = await keep(store, bytes, 'Service-Questionnaire.pdf', now), f = flags(d);
+  /* Next, for someone who answered alone: would they like an update on their policy? The desk's own step for that waits a few seconds, and does nothing if this form did not get through. */
+  const next = !(link || front(d)) || newcomer(d) ? '' : link && link.page ? 's/' + link.page : d.wake && /^\d{3,20}$/.test(d.who || '') ? 's/' + d.who : '', poke = next && d.wake ? tell(d.wake, { who: d.who }) : null;
   const out = { state: 'ok', pick, client: safe(d.name), look: lines(f) + (link || front(d) ? '' : '\n\n' + docu(d)), look1: short(f), agent: link ? link.c.agent : '', told: '', say: closing(front(d)) };
   if (to) {
     const words = link ? "📋 *Your client's answers are in*\n\n*" + out.client + '*, ' + polOf(d) + ', has finished the service questionnaire. The filled form is above.\n\n' + brief(d) + '\n\n' + docu(d) + '\n\n' + NEXT
@@ -548,10 +568,82 @@ async function finish(d, blank, store, now, link) {
     if (out.told === 'file' || out.told === 'yes') out.pick = '';                 // it is on its way: the desk needs no address
     else if (!link || !link.c.test) { await store.delete('f/' + pick); return { state: 'error' }; }   // the agent would never know: say so, and keep nothing
   }
+  if (next) { await invite(store, next, d, to, now); out.next = true; await Promise.race([poke, wait(1200)]); }
   if (link) await store.setJSON('c/' + link.code, { agent: link.c.agent, until: link.c.until, test: link.c.test, web: link.c.web, who: d.who, used: now });   // their name and policy number go once it is finished
   if (front(d)) await store.delete('q/' + d.who);
   await sweep(store, now);
   return out;
+}
+
+/* THE CLIENT'S POLICY. Ricky Rampersad, 29 December 2026: "based on the policy numbers what type of policy it is ... would they like an update on
+   the policy ... we've attached the sample contract ... And answer any question"; 31 December: "Set them up now".
+   Once the questionnaire is in, the client is asked if they would like an update on their policy. The type of policy comes from the branch's own
+   list, through the Service script, and only when it is sure who is asking (their WhatsApp number is on the policy, or they give the year they were
+   born). They get the sample contract for that type, marked as a sample, and short answers taken from it. Anything about their own figures, anything
+   they type, and any plan with no sample goes to their agent. Nothing here is on Guardian Life's form. Kept for a day, then deleted. */
+const UPD_MS = DAY, TRIES = 2, MANY = 8;
+async function invite(store, k, d, agent, now) { await store.setJSON(k, { agent, name: d.name, pol: d.pol, phone: d.phone || '', until: now + UPD_MS, tries: 0, asked: 0 }); return true; }
+const nick = u => first(A.agent(u.agent).name) || 'your agent', years = s => s.year ? ', from ' + s.year : '';
+const up = t => t[0].toUpperCase() + t.slice(1);
+const DONE = u => 'Thank you, ' + first(u.name) + '. ' + up(nick(u)) + ' will be in touch.\n\nRicky Rampersad Branch';
+async function kind(store, u, born, proof) {
+  const pols = String(u.pol).toUpperCase().match(/[A-Z]{0,4}\d[A-Z0-9-]{4,19}/g), no = agentOf(u.agent).no; if (!no || !pols) return null;
+  const j = await book(store, { no, pols: pols.slice(0, 6), name: u.name, plan: { phone: String(u.phone || '').replace(/\D/g, ''), born: born || '' } }, proof);
+  return j && j.found ? j.sure ? { sure: true, pol: clean(j.pol).slice(0, 24), ...P.plan(j.plan, j.yr) } : { sure: false } : null;
+}
+const offer = u => u.kind && u.kind.name ? 'Your policy ending *' + safe(u.kind.pol).slice(-4) + '* is a *' + u.kind.name + '* plan.' : 'You told us about your ' + ending(u.pol) + '.';
+const intro = u => { const s = P.S[u.kind.id]; return 'This is the *sample contract* for ' + s.name + ". It is Guardian Life's wording for this type of policy" + years(s) + '.\n\n*It is not your contract.* Your own amounts, dates and benefits are in your own contract, and they can differ. ' + up(nick(u)) + ' can go through your own with you.'; };
+/* Tells the agent, in the agent's own chat. WhatsApp allows that only for a day after the agent last wrote to us. A client on the web page has no desk
+   behind them to ask support for help, so the branch manager is told instead, and passes it on. */
+const MANAGER = '571301696';
+async function pass(store, u, words, now, web) {
+  if (await (await call(store, u.agent, now)).send([], words)) return true;
+  return !!web && u.agent !== MANAGER && !!await (await call(store, MANAGER, Date.now())).send([], '📨 *For ' + up(nick(u)) + '*, who could not be reached on WhatsApp just now. Please pass this on.\n\n' + words);
+}
+const wants = (u, sent) => '📄 *Your client would like an update*\n\n*' + safe(u.name) + '*, policy ' + safe(u.pol) + ', asked for an update on their policy after the questionnaire.\n\n'
+  + (u.kind && u.kind.name ? '• Type of policy: *' + u.kind.name + '*\n' : '') + (sent ? '• We sent them the sample contract for it. It shows nobody\'s details.\n' : '• We have no sample contract to send for this one, so they are waiting to hear from you.\n')
+  + '\n*Your next step:* have their own figures ready, like the cover, the premium and the date it is paid to, and go through their own contract with them.';
+async function policy(store, d, now, file, web) {
+  const k = 's/' + (web || d.who), u = /^\d{3,20}$/.test(d.who || '') || web ? await store.get(k, { type: 'json' }) : null;
+  if (!u || !(u.until > now)) return { state: 'ended', say: '' };
+  const save = x => store.setJSON(k, Object.assign(u, x)), proof = d.proof || '';
+  if (d.do === 'update') {                                                         // before anything is asked: the type of policy, if we are already sure who this is
+    const t = u.kind || await kind(store, u, '', proof); if (t && t.sure) await save({ kind: t });
+    return { state: 'ok', say: offer(u) + '\n\n*Would you like an update on it?*' };
+  }
+  if (d.do === 'sample') {
+    if (!u.kind && u.tries < TRIES) {
+      const born = (/\b(19|20)\d\d\b/.exec(d.text || '') || [''])[0], t = await kind(store, u, born, proof);
+      if (t && t.sure) await save({ kind: t });
+      else if (t) { await save({ tries: u.tries + (d.text ? 1 : 0) }); if (u.tries < TRIES) return { state: 'ask', say: d.text ? 'That year doesn\'t match what we have. Please try once more. For example: *1980*' : 'To keep your policy private, please send the *year you were born*. For example: *1980*' }; }
+    }
+    const s = u.kind && P.S[u.kind.id];
+    if (!s) {
+      if (!u.told) await save({ told: await pass(store, u, wants(u, false), now, web) });
+      return { state: u.told ? 'agent' : 'late', say: (u.kind && u.kind.name ? 'We don\'t have a sample contract for this type of policy here. ' : '') + up(nick(u)) + ' will go through your own policy with you, with your own figures.\n\nRicky Rampersad Branch' };
+    }
+    if (web) { const b = await file(u.kind.id); if (!b) return { state: 'error' }; if (!u.told) await save({ told: await pass(store, u, wants(u, true), now, web) }); return { state: 'ok', name: s.name, say: intro(u), pdf: Buffer.from(b).toString('base64'), topics: P.TOPICS.map(t => [t, s.t[t]]) }; }
+    const go = await call(store, d.who, now), pick = await keep(store, await file(u.kind.id), 'Sample-' + s.name.replace(/ /g, '-') + '.pdf', now);
+    if (!await go.send([{ pick, name: 'Sample-' + s.name.replace(/ /g, '-') + '.pdf', type: 'file' }], '')) { await store.delete('f/' + pick); return { state: 'error', say: 'We could not send the sample contract just now. ' + up(nick(u)) + ' will go through your policy with you.\n\nRicky Rampersad Branch' }; }
+    await save({ sent: true });
+    return { state: 'ok', say: intro(u) + '\n\n*What would you like to know?* Tap the button and choose.' };
+  }
+  if (d.do === 'topic') {
+    if (/that s all|that's all|thats all/i.test(d.text || '')) return end();
+    const s = u.kind && P.S[u.kind.id], t = P.TOPICS.find(x => (d.text || '').toLowerCase().includes(x.toLowerCase()));
+    if (/ask my agent/i.test(d.text || '') || !s) return { state: 'write', say: 'Please write your question in one message. ' + up(nick(u)) + ' will get it with your policy number.' };
+    if (!t) return { state: 'ok', say: 'Please tap the button and choose. To ask something else, choose *Ask my agent*.' };
+    await save({ asked: u.asked + 1, read: [...new Set([...(u.read || []), t])] });
+    if (u.asked > MANY) return { state: 'ok', say: s.t[t] + '\n\n_From the sample contract. Your own contract decides._\n\nFor anything more, choose *Ask my agent*.' , last: true };
+    return { state: 'ok', say: '*' + t + '*\n\n' + s.t[t] + '\n\n_From the sample contract. Your own contract decides._\n\n*Anything else?*' };
+  }
+  const q = safe(d.text || '').slice(0, 900); if (!q) return { state: 'write', say: 'Please write your question in one message.' };   // question
+  const ok = await pass(store, u, '💬 *Your client has a question*\n\n*' + safe(u.name) + '*, policy ' + safe(u.pol) + (u.kind && u.kind.name ? ', ' + u.kind.name : '') + ':\n\n_"' + q + '"_\n\n' + (u.read ? 'They have read about: ' + u.read.join(', ').toLowerCase() + '.\n\n' : '') + '*Your next step:* answer them from their own contract.', now, web);
+  return { state: ok ? 'ok' : 'late', say: 'Thank you. ' + (ok ? up(nick(u)) + ' has your question.' : 'We will pass your question to ' + nick(u) + '.') + '\n\n*Anything else?* Tap the button and choose.' };
+  async function end() {                                                           // one note to the agent, when there is something to say
+    if (!u.told) await save({ told: await pass(store, u, wants(u, !!u.sent), now) });
+    return { state: u.told ? 'end' : 'late-end', say: DONE(u) };
+  }
 }
 const HOOK = /^https:\/\/hooks\.respond\.io\/workflows\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
 async function tell(hook, body) {
@@ -564,8 +656,12 @@ async function web(method, t, body, store, now) {
   const w = /^[a-f0-9]{48}$/.test(t) ? await store.get('w/' + t, { type: 'json' }) : null, c = w ? await store.get('c/' + w.code, { type: 'json' }) : null;
   const good = c && c.web === t && !c.used && c.until > now;
   if (method !== 'POST') return html(good ? PAGE.form(c.test, A.agent(c.agent), c.name ? { hi: first(c.name), name: safe(c.name), end: PAGE.NONE.test(c.pol) ? '' : safe(c.pol).split(/[, ]+/)[0].slice(-4), none: PAGE.NONE.test(c.pol) } : null) : PAGE.closed(ENDED));
-  if (!good) return json({ state: c && c.used ? 'used' : 'ended' });
   let j; try { j = JSON.parse(body); } catch (e) { return json({ state: 'error' }); }
+  if (c && c.used && c.web === t && ['update', 'sample', 'question'].includes(j.do)) {   // after the form: their policy, for a day
+    const x = await policy(store, { do: j.do, text: clean(j.text).slice(0, 900) }, now, async id => store.get('t/s-' + id, { type: 'arrayBuffer' }), t);
+    return json(x);
+  }
+  if (!good) return json({ state: c && c.used ? 'used' : 'ended' });
   const d = { name: c.name || clean(j.name).slice(0, 120), pol: c.pol || clean(j.pol).slice(0, 120), note: clean(j.note).slice(0, 1500), test: c.test, who: c.who };
   if (!d.name || !d.pol) return json({ state: 'error' });
   for (let i = 0; i < 20; i++) {                                                   // only answers the page offers
@@ -583,8 +679,8 @@ async function web(method, t, body, store, now) {
     for (const k of picks) { pages.push(Buffer.from(await store.get('f/' + k, { type: 'arrayBuffer' })).toString('base64')); await store.delete('f/' + k); }
     return json({ state: 'ok', pages });
   }
-  const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c });
-  return json({ state: r.state });                                                // the page never gets the file
+  const r = await finish(d, Buffer.from(blank), store, now, { code: w.code, c, page: t });
+  return json({ state: r.state, next: !!r.next });                                                // the page never gets the file
 }
 const html = t => ({ statusCode: 200, headers: { ...HEAD, 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }, body: t });
 
@@ -663,4 +759,4 @@ q=await L('1');j=await O(q,'222');t=await(await fetch(j.web)).text();say('web pa
 q=await L('');j=await O(q,'111');say('agent is told it is for the client',j.state==='own',j);j=await O('SQ-ZZZZZZ','222');say('unknown code',j.state==='unknown',j);
 r=await fetch('/service-form/do',{method:'POST',body:'[[do]]link[[agent]]111'});say('no key, no answer',r.status===403,{status:r.status});say('finished',true)}</script>`;
 
-exports.internals = { known, agentOf, questionnaire, docu, unseal, call, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
+exports.internals = { policy, known, agentOf, questionnaire, docu, unseal, call, errand, parse, act, web, clean, flags, short, collect };   // for the test script only
