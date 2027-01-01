@@ -10,8 +10,7 @@
  *   2. It calls this script with ?svcform=<another random name>. The call itself is trusted for nothing.
  *   3. This script goes back to factfind360.com, to the one address written below, and collects the errand: which chat, which
  *      files. An errand works once, for a minute. A name nobody issued collects nothing, so nothing is sent.
- *   4. It checks that the chat carries the tag "Service Desk", or belongs to a client who is answering right now (their Route To
- *      starts with "busy-", which only the desk's own steps set), then sends the files there. An errand may also be words alone.
+ *   4. It checks that the chat carries the tag "Service Desk", or belongs to a client who is answering right now ("busy-" in Route To), then sends the files there.
  *   No key, token, name, policy number or answer is in the call, in this file or in the log.
  *
  * WHAT IT DOES NOT TOUCH
@@ -53,12 +52,12 @@ function svcTry_(ref) {
   var job; try { job = JSON.parse(res.getContentText()); } catch (x) { return 'no_errand'; }
   if (!job || job.ok !== true) return 'no_errand';
   var chat = String(job.agent || ''), files = job.files || [];
-  if (!/^\d{3,20}$/.test(chat) || !(files.length || job.text) || files.length > SVC.MAX_FILES) return 'bad_errand';
+  if (!/^\d{3,20}$/.test(chat) || !files.length && !job.text || files.length > SVC.MAX_FILES) return 'bad_errand';
   for (var i = 0; i < files.length; i++) {
     if (!/^[a-f0-9]{48}$/.test(files[i].pick) || !/^[A-Za-z0-9-]{1,60}\.(pdf|png)$/.test(files[i].name)) return 'bad_errand';
   }
   var who = svcRio_('get', '/contact/id:' + chat);
-  if (!who || !((who.tags || []).map(function (t) { return t && t.name || t; }).indexOf(SVC.TAG) > -1 || svcAnswering_(who))) return 'not_on_the_desk';
+  if (!who || (who.tags || []).map(function (t) { return t && t.name || t; }).indexOf(SVC.TAG) < 0 && !svcAnswering_(who)) return 'not_on_the_desk';
   if (!files.length) return svcPost_(chat, { type: 'text', text: String(job.text).slice(0, 4000) }) ? '' : 'not_taken';
   var last = null;
   for (var k = 0; k < files.length; k++) {

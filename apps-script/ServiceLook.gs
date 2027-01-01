@@ -52,11 +52,8 @@ function svlFind_(agent, pols, name, ask) {
   return { ok: true, found: false };
 }
 /* ask = { phone, born }: the number they are writing from, or the year of birth they gave. */
-function svlSure_(r, ask) {
-  var tail = function (x) { x = String(x || '').replace(/\D/g, ''); return x.length >= 7 ? x.slice(-7) : ''; }, ph = tail(ask.phone);
-  if (ph && [r[5], r[6], r[7], r[11]].some(function (x) { return tail(x) === ph; })) return true;
-  return /^(19|20)\d\d$/.test(String(ask.born || '')) && String(ask.born) === r[10];
-}
+function svlTail_(x) { x = String(x || '').replace(/\D/g, ''); return x.length >= 7 ? x.slice(-7) : ''; }
+function svlSure_(r, ask) { var ph = svlTail_(ask.phone); return (!!ph && [r[5], r[6], r[7], r[11]].some(function (x) { return svlTail_(x) === ph; })) || (/^(19|20)\d\d$/.test(String(ask.born || '')) && String(ask.born) === r[10]); }
 function svlRead_(n) {
   var c = CacheService.getScriptCache(), t = c.get(SVL.KEY + n);
   if (t == null && !c.get(SVL.KEY + 'busy')) { svlWarm(); t = c.get(SVL.KEY + n); }
